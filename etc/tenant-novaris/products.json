@@ -1,0 +1,34 @@
+[
+  {
+    "id": "claude-4.8",
+    "category": "ai_api",
+    "name": "Claude 4.8",
+    "spec": "4.8",
+    "description": "Claude 4.8 模型，高缓存和无缓存双模式",
+    "price": "高缓存 0.4 | 无缓存 0.16",
+    "stock": "充足",
+    "sortOrder": 1,
+    "attributes": {
+      "channel": "Claude / Kiro",
+      "model": "claude-4.8",
+      "priceCached": "0.4",
+      "priceUncached": "0.16",
+      "tags": ["claude", "4.8"]
+    }
+  },
+  {
+    "id": "gpt-pro",
+    "category": "ai_api",
+    "name": "GPT Pro",
+    "spec": "gpt-pro",
+    "description": "GPT 资源池 Pro 级别",
+    "price": "0.4",
+    "stock": "充足",
+    "sortOrder": 2,
+    "attributes": {
+      "channel": "GPT 资源池",
+      "tier": "Pro",
+      "tags": ["gpt", "pro"]
+    }
+  }
+]

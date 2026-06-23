@@ -1,0 +1,61 @@
+name: return_product
+intent: return_product
+initial_state: collect_customer_last_name
+
+states:
+  collect_customer_last_name:
+    slot: customer_last_name
+    prompt: "方便问下您贵姓吗？我这边好称呼您"
+    next: collect_order
+
+  collect_order:
+    slot: orderId
+    prompt: "$slots.customer_last_name总，订单号发我一下，我先看下记录"
+    next: collect_reason
+
+  collect_reason:
+    slot: reason
+    prompt: "您简单说下是哪块不太合适，我好判断是走退货、换货还是售后检测"
+    next: collect_contact
+
+  collect_contact:
+    slot: contact
+    prompt: "再留个手机号或邮箱吧，后面处理进度方便同步给您"
+    next: confirm_details
+
+  confirm_details:
+    slot: confirmation
+    transitions:
+      可以: confirm
+      好: confirm
+      对: confirm
+      确认: confirm
+      没问题: confirm
+      不对: collect_correction
+      不是: collect_correction
+      改一下: collect_correction
+      default: confirm
+    prompt: "$slots.customer_last_name总，我跟您确认下：订单 $slots.orderId，原因是 $slots.reason，联系方式 $slots.contact。这样先帮您登记可以吗？"
+
+  collect_correction:
+    slot: correction_detail
+    prompt: "好的，您把需要改的地方发我，我重新记一下"
+    next: correction_done
+
+  correction_done:
+    prompt: "收到，我先按您新说的重新整理，稍后再继续确认"
+    terminal: true
+
+  confirm:
+    tool:
+      name: createReturnRequest
+      input:
+        customer_last_name: "$slots.customer_last_name"
+        orderId: "$slots.orderId"
+        reason: "$slots.reason"
+        contact: "$slots.contact"
+    next: done
+
+  done:
+    prompt: "好的，$slots.customer_last_name总，已经先帮您登记了。东西先别拆修，包装也尽量留着，后面会有人跟您确认寄回和检测细节"
+    terminal: true

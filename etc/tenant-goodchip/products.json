@@ -1,0 +1,32 @@
+[
+  {
+    "id": "claude-4.8",
+    "category": "ai_api",
+    "name": "Claude 4.8 满血版",
+    "spec": "4.8",
+    "description": "Claude 4.8 满血版，高并发稳定",
+    "price": "高缓存 0.45 | 无缓存 0.18",
+    "stock": "充足",
+    "sortOrder": 1,
+    "attributes": {
+      "channel": "Claude",
+      "model": "claude-4.8",
+      "concurrency": "高",
+      "tags": ["claude", "4.8", "满血"]
+    }
+  },
+  {
+    "id": "gemini",
+    "category": "ai_api",
+    "name": "Gemini 系列",
+    "spec": "gemini",
+    "description": "Gemini 系列，量大并发稳",
+    "price": "0.6",
+    "stock": "量大并发稳",
+    "sortOrder": 2,
+    "attributes": {
+      "channel": "Gemini 系列",
+      "tags": ["gemini"]
+    }
+  }
+]

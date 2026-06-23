@@ -1,0 +1,22 @@
+name: return_product
+intent: return_product
+initial_state: collect_order
+states:
+  collect_order:
+    slot: orderId
+    prompt: 请提供需要退货的订单号。
+    next: collect_email
+  collect_email:
+    slot: email
+    prompt: 请提供用于接收退货进度的邮箱。
+    next: create_return
+  create_return:
+    tool:
+      name: createReturnRequest
+      input:
+        orderId: "$slots.orderId"
+        email: "$slots.email"
+    next: done
+  done:
+    terminal: true
+    prompt: 退货申请已创建，我们会通过邮箱同步处理进度。

@@ -1,0 +1,16 @@
+{
+  "projectDescription": "电商客服系统，支持退货、物流查询等",
+  "intents": [
+    {
+      "intentCode": "return_product",
+      "name": "退货",
+      "description": "用户申请退货退款",
+      "keywords": ["退货", "退款", "return"],
+      "examples": ["我要退货", "这个东西想退了"],
+      "dataAttributes": [
+        {"id": "orderId", "name": "订单号", "description": "退货订单号", "type": "string", "required": true},
+        {"id": "email", "name": "邮箱", "description": "接收退货进度的邮箱", "type": "string", "required": true}
+      ]
+    }
+  ]
+}

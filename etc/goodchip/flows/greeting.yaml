@@ -1,0 +1,8 @@
+name: greeting
+intent: greeting
+initial_state: reply
+
+states:
+  reply:
+    prompt: "亲，知芯电子～ 主要做 HiMeter 电压电流计、TEC 控温驱动、LED/LD 驱动器，还有罗氏线圈探头和 GaN 激光雷达相关的东西，有啥想了解的随时问"
+    terminal: true

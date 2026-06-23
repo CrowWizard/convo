@@ -1,0 +1,232 @@
+{
+  "projectDescription": "知芯电子淘宝店客服系统，主营HiMeter电压电流计、TEC控温驱动、LED/LD驱动器、罗氏线圈电流探头、GaN和激光雷达相关产品，支持产品咨询、技术支持、物流查询、退换货、批量采购。回复风格要像真人淘宝店主私聊，短句、自然、接地气，避免AI助手腔和正式客服模板；涉及售后、技术支持和批量采购时，可以先问客户贵姓，后续称呼为“X总”，并在提交前自然复述关键信息让客户确认。店铺地址：https://goodchip.taobao.com",
+  "intents": [
+    {
+      "intentCode": "greeting",
+      "name": "问候开场",
+      "description": "客户初次打招呼或询问店铺经营范围",
+      "keywords": ["你好", "在吗", "做什么", "经营", "介绍", "有什么"],
+      "examples": ["你好", "在吗", "你们卖什么", "都有什么产品"],
+      "dataAttributes": []
+    },
+    {
+      "intentCode": "query_product",
+      "name": "产品咨询",
+      "description": "客户咨询产品参数、价格、库存、适用场景等。产品覆盖HiMeter电压电流计、TEC控温驱动、LED/LD驱动器、罗氏线圈电流探头、GaN激光雷达相关等。",
+      "keywords": ["价格", "多少钱", "参数", "精度", "量程", "库存", "有货", "规格", "电压", "电流", "驱动", "温控", "线圈", "探头", "频率", "分辨率"],
+      "examples": [
+        "HiMeter电压电流计多少钱",
+        "TEC控温驱动精度多少",
+        "LED驱动器有货吗",
+        "罗氏线圈探头什么参数",
+        "GaN相关产品有哪些",
+        "这个电流计量程多大"
+      ],
+      "dataAttributes": [
+        {
+          "id": "product_category",
+          "name": "产品品类",
+          "description": "产品类别：HiMeter电压电流计/TEC控温驱动/LED和LD驱动器/罗氏线圈电流探头/GaN和激光雷达相关/其他",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "spec_concern",
+          "name": "关注参数",
+          "description": "客户关注的参数维度：精度/量程/价格/库存/尺寸/通信协议/供电方式/频率响应",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "technical_support",
+      "name": "技术支持",
+      "description": "客户咨询产品使用、接线、校准、配置、故障排查等技术问题",
+      "keywords": ["怎么用", "接线", "怎么接", "不工作", "校准", "设置", "配置", "报错", "故障", "技术支持", "说明书", "手册", "参数设置", "通信"],
+      "examples": [
+        "HiMeter怎么接线",
+        "TEC驱动不工作了",
+        "怎么校准电流计",
+        "LED驱动器怎么配置",
+        "这个探头怎么接示波器",
+        "通信协议怎么设置"
+      ],
+      "dataAttributes": [
+        {
+          "id": "customer_last_name",
+          "name": "客户姓氏",
+          "description": "客户姓氏，用于后续称呼为 X总。只提取姓氏本身，例如王/李/张，不要带先生、女士、总等后缀。",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "product_model",
+          "name": "产品型号",
+          "description": "遇到问题的产品型号或类别",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "issue_description",
+          "name": "问题描述",
+          "description": "客户描述的具体技术问题",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "contact",
+          "name": "联系方式",
+          "description": "客户留下的微信、手机号或邮箱，用于工程师跟进",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "confirmation",
+          "name": "客户确认",
+          "description": "客户对复述信息的确认态度。请归一化为“可以”或“不对”。",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "correction_detail",
+          "name": "修改说明",
+          "description": "客户发现复述信息不对时补充的修改内容",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "query_shipping",
+      "name": "物流查询",
+      "description": "客户查询订单物流状态",
+      "keywords": ["物流", "快递", "到哪", "发货", "单号", "还没到", "物流信息"],
+      "examples": ["我的订单到哪了", "发货了吗", "快递单号多少", "几天能到"],
+      "dataAttributes": [
+        {
+          "id": "orderId",
+          "name": "订单号",
+          "description": "需要查询物流的订单号",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "intentCode": "return_product",
+      "name": "退换货",
+      "description": "客户申请退换货或保修。电子元器件产品需先确认是否人为损坏。",
+      "keywords": ["退货", "退款", "换货", "保修", "坏了", "有问题", "质量", "发错"],
+      "examples": ["我要退货", "收到的坏了", "这个质量有问题", "能换一个吗", "发错货了"],
+      "dataAttributes": [
+        {
+          "id": "customer_last_name",
+          "name": "客户姓氏",
+          "description": "客户姓氏，用于后续称呼为 X总。只提取姓氏本身，例如王/李/张，不要带先生、女士、总等后缀。",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "orderId",
+          "name": "订单号",
+          "description": "退换货订单号",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "reason",
+          "name": "退换原因",
+          "description": "退换货原因：质量问题/发错货/不想要/其他",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "contact",
+          "name": "联系方式",
+          "description": "手机或邮箱用于接收处理进度",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "confirmation",
+          "name": "客户确认",
+          "description": "客户对复述信息的确认态度。请归一化为“可以”或“不对”。",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "correction_detail",
+          "name": "修改说明",
+          "description": "客户发现复述信息不对时补充的修改内容",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "bulk_order",
+      "name": "批量采购",
+      "description": "客户需要批量采购或定制方案，进入商务对接流程",
+      "keywords": ["批量", "大量", "采购", "定制", "批发", "代理", "合作", "项目"],
+      "examples": [
+        "批量采购什么价格",
+        "能定制吗",
+        "大量要TEC驱动",
+        "做代理怎么合作",
+        "科研项目采购"
+      ],
+      "dataAttributes": [
+        {
+          "id": "customer_last_name",
+          "name": "客户姓氏",
+          "description": "客户姓氏，用于后续称呼为 X总。只提取姓氏本身，例如王/李/张，不要带先生、女士、总等后缀。",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "product_category",
+          "name": "采购产品",
+          "description": "要采购的产品类别",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "quantity",
+          "name": "采购数量",
+          "description": "预计采购数量",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "custom_requirement",
+          "name": "定制需求",
+          "description": "定制或特殊需求描述",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "contact_info",
+          "name": "联系方式",
+          "description": "微信/手机/邮箱",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "confirmation",
+          "name": "客户确认",
+          "description": "客户对复述信息的确认态度。请归一化为“可以”或“不对”。",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "correction_detail",
+          "name": "修改说明",
+          "description": "客户发现复述信息不对时补充的修改内容",
+          "type": "string",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

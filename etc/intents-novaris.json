@@ -1,0 +1,140 @@
+{
+  "projectDescription": "AI API 高速通道供货平台客服，提供 Claude/GPT/Gemini/Seedance 等 AI 模型 API 中转服务的咨询、报价、测试额度申请和大量下单。面向项目方、工具站、工作流、矩阵号等 B 端客户。官方端口：https://api.novaris.com.cn",
+  "intents": [
+    {
+      "intentCode": "query_product",
+      "name": "查询产品",
+      "description": "客户查询某个 AI 模型 API 的价格、库存、并发能力等信息。客户可能用口语化表达规格（如4.7、4.8、claude、gpt、gemini、seedance），也可能一次问多个规格。",
+      "keywords": ["价格", "多少钱", "有吗", "库存", "并发", "货", "通道", "端口", "量", "规格", "支持", "能力"],
+      "examples": [
+        "4.7 4.8大量有吗",
+        "Claude多少钱",
+        "GPT有货吗",
+        "Gemini并发能跑多少",
+        "Seedance怎么收费",
+        "CCMAX直连价格",
+        "Windsurf通道稳定吗",
+        "Image2什么价格",
+        "有什么通道可以跑量",
+        "高缓存和低缓存什么区别"
+      ],
+      "dataAttributes": [
+        {
+          "id": "product_spec",
+          "name": "产品规格",
+          "description": "AI模型名称或规格标识，如 claude/4.7/4.8/gpt/gemini/seedance/ccamx/windsurf/image2。客户可能一次提多个，用空格或逗号分隔。",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "quantity_hint",
+          "name": "量级意向",
+          "description": "客户表达的量级需求：大量/少量/样品/跑量/稳定跑量",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "request_test_quota",
+      "name": "申请测试额度",
+      "description": "客户申请免费测试额度，想先试用再决定是否大量采购。",
+      "keywords": ["测试", "试用", "免费", "额度", "体验", "先试", "试试"],
+      "examples": [
+        "能免费测试吗",
+        "给点测试额度",
+        "先试试再决定",
+        "有没有免费体验",
+        "我想测试一下Claude"
+      ],
+      "dataAttributes": [
+        {
+          "id": "product_spec",
+          "name": "产品规格",
+          "description": "想测试的模型名称或规格",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "usage_scenario",
+          "name": "使用场景",
+          "description": "项目方/工具站/工作流/矩阵号",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "bulk_order",
+      "name": "大量下单",
+      "description": "客户确认要大量采购，需要进入商务对接流程。量大可私聊获取更优价格。",
+      "keywords": ["下单", "采购", "合作", "跑量", "量大", "私聊", "买", "要", "接"],
+      "examples": [
+        "我要下单CCAMX",
+        "量大量私聊",
+        "跑量合作",
+        "项目方要接",
+        "工具站稳定跑量"
+      ],
+      "dataAttributes": [
+        {
+          "id": "product_spec",
+          "name": "产品规格",
+          "description": "要采购的模型名称或规格",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": "expected_volume",
+          "name": "预期量级",
+          "description": "日均调用量或并发数，如 10万/天、100并发",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": "contact_info",
+          "name": "联系方式",
+          "description": "微信/TG等联系方式",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "intentCode": "query_api_status",
+      "name": "查询API状态",
+      "description": "客户查询API端点可用性、延迟、故障情况。",
+      "keywords": ["状态", "可用", "挂了", "慢", "延迟", "报错", "429", "超时", "正常"],
+      "examples": [
+        "Claude通道正常吗",
+        "API报错了",
+        "很慢啊",
+        "429太多了",
+        "端口挂了？"
+      ],
+      "dataAttributes": [
+        {
+          "id": "product_spec",
+          "name": "产品规格",
+          "description": "相关模型名称",
+          "type": "string",
+          "required": false
+        }
+      ]
+    },
+    {
+      "intentCode": "greeting",
+      "name": "问候开场",
+      "description": "客户打招呼或初步了解平台服务内容。",
+      "keywords": ["你好", "在吗", "做什么的", "介绍", "有什么服务", "怎么合作"],
+      "examples": [
+        "你好",
+        "在吗",
+        "你们做什么的",
+        "怎么合作",
+        "有什么通道"
+      ],
+      "dataAttributes": []
+    }
+  ]
+}

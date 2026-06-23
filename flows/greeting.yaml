@@ -1,0 +1,8 @@
+name: greeting
+intent: greeting
+initial_state: reply
+
+states:
+  reply:
+    prompt: "你好，我们提供 Claude/GPT/Gemini/Seedance/CCMAX 等 AI API 通道。你可以直接问某个模型有没有、价格、库存/并发，或者说想申请测试额度。"
+    terminal: true

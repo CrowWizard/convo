@@ -1,0 +1,26 @@
+import type { RuntimeContext } from "../runtime/runtime-context.js";
+
+export type AgentDecision =
+  | { type: "update_slots"; flowName: string; slots: Record<string, unknown> }
+  | { type: "call_knowledge"; query: string; fallbackReply: string }
+  | { type: "start_flow"; flowName: string; intent: string; confidence: number; initialSlots?: Record<string, unknown> }
+  | {
+      type: "interrupt_flow";
+      fromFlowName: string;
+      toFlowName: string;
+      intent: string;
+      confidence: number;
+      currentFlowSlots: Record<string, unknown>;
+      targetFlowSlots: Record<string, unknown>;
+    }
+  | { type: "continue_flow"; flowName: string }
+  | { type: "clear_active_flow"; reason: string }
+  | { type: "reply"; reply: string };
+
+export type AgentPlan = {
+  decisions: AgentDecision[];
+};
+
+export interface AgentRuntime {
+  decide(context: RuntimeContext): Promise<AgentPlan>;
+}

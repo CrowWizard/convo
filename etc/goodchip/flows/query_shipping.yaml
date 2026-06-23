@@ -1,0 +1,20 @@
+name: query_shipping
+intent: query_shipping
+initial_state: collect_order
+
+states:
+  collect_order:
+    slot: orderId
+    prompt: "亲发一下订单号，我帮你查"
+    next: query_shipping
+
+  query_shipping:
+    tool:
+      name: queryShipping
+      input:
+        orderId: "$slots.orderId"
+    next: done
+
+  done:
+    prompt: "查到了哈，上面就是当前物流状态。要是卡在哪个环节了跟我说，我催一下快递那边"
+    terminal: true

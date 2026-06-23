@@ -1,0 +1,45 @@
+name: query_product
+intent: query_product
+initial_state: collect_spec
+
+states:
+  collect_spec:
+    slot: product_spec
+    prompt: "请问您需要哪个模型通道？我们提供 Claude/GPT/Gemini/Seedance/CCAMX 等通道。"
+    next: search
+
+  search:
+    tool:
+      name: searchProducts
+      input:
+        query: "$slots.product_spec"
+        quantity_hint: "$slots.quantity_hint"
+    next: check_results
+
+  check_results:
+    slot: match_type
+    transitions:
+      single: show_product
+      multiple: show_product
+      none: no_product
+    prompt: "正在查询产品信息..."
+
+  show_product:
+    tool:
+      name: formatProductReply
+      input:
+        products: "$slots.matched_products"
+        quantity_hint: "$slots.quantity_hint"
+    next: follow_up
+
+  disambiguate:
+    prompt: "找到多个匹配的通道，请问您具体需要哪个？可以告诉我更精确的名称。"
+    next: collect_spec
+
+  no_product:
+    prompt: "暂无该规格的通道，我们持续在接入新模型，可以留下联系方式，有新通道第一时间通知您。"
+    terminal: true
+
+  follow_up:
+    prompt: "需要测试额度或直接下单跑量，随时告诉我！免费送测试额度，量大可私聊商务。"
+    terminal: true

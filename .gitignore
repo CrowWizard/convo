@@ -1,0 +1,16 @@
+node_modules/
+dist/
+drizzle/
+.env
+.DS_Store
+npm-debug.log*
+
+# GoodChip 抓取本地状态和临时产物
+etc/goodchip/.browser-profile/
+etc/goodchip/.storage-state/
+etc/goodchip/*.storage.json
+etc/goodchip/*cookies*.json
+etc/goodchip/raw/
+etc/goodchip/snapshots/
+etc/goodchip/tmp/
+etc/goodchip/products.generated.json

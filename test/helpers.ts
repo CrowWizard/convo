@@ -1,0 +1,89 @@
+import { DefaultAgentRuntime } from "../src/agent/default-agent-runtime.js";
+import { FsmEngine } from "../src/fsm/fsm-engine.js";
+import { loadFlowsFromDirectory } from "../src/flow/flow-loader.js";
+import { FlowRegistry } from "../src/flow/flow-registry.js";
+import { InMemoryKnowledgeProvider } from "../src/knowledge/in-memory-knowledge-provider.js";
+import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
+import { RuntimeService } from "../src/runtime/runtime.service.js";
+import { SlotManager } from "../src/slot/slot-manager.js";
+import { FlowStackManager } from "../src/stack/flow-stack-manager.js";
+import { InMemoryProductCatalog } from "../src/catalog/in-memory-product-catalog.js";
+import { InMemoryConversationEventStore } from "../src/storage/postgres/conversation-event-store.js";
+import { InMemoryFlowResultStore } from "../src/storage/postgres/flow-result-store.js";
+import { InMemoryUserStore } from "../src/storage/postgres/user-store.js";
+import { InMemorySessionStore } from "../src/storage/redis/session-store.js";
+import { createBuiltInTools } from "../src/tools/built-in-tools.js";
+import { createProductTools } from "../src/tools/product-tools.js";
+import { ToolExecutor } from "../src/tools/tool-executor.js";
+import { ToolRegistry } from "../src/tools/tool-registry.js";
+import type { IncomingMessage } from "../src/types/message.js";
+
+export async function createTestRuntime(): Promise<{
+  runtime: RuntimeService;
+  sessions: InMemorySessionStore;
+  events: InMemoryConversationEventStore;
+  flowResults: InMemoryFlowResultStore;
+  flows: FlowRegistry;
+}> {
+  const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
+  const toolRegistry = new ToolRegistry();
+
+  for (const tool of createBuiltInTools()) {
+    toolRegistry.register(tool);
+  }
+
+  for (const tool of createProductTools(new InMemoryProductCatalog([{ 
+    id: "claude-test",
+    tenantId: "tenant-1",
+    category: "ai_api",
+    name: "Claude 测试通道",
+    spec: "claude",
+    description: "Claude 测试商品",
+    price: "0.4",
+    stock: "充足",
+    status: "active",
+    attributes: { tags: "claude" }
+  }]))) {
+    toolRegistry.register(tool);
+  }
+
+  const sessions = new InMemorySessionStore();
+  const events = new InMemoryConversationEventStore();
+  const flowResults = new InMemoryFlowResultStore();
+  const intents = new RuleBasedIntentRecognitionAdapter();
+  const slots = new SlotManager();
+  const knowledge = new InMemoryKnowledgeProvider();
+  const runtime = new RuntimeService({
+    sessions,
+    users: new InMemoryUserStore(),
+    events,
+    flowResults,
+    flows,
+    fsm: new FsmEngine(),
+    stack: new FlowStackManager(),
+    slots,
+    knowledge,
+    tools: new ToolExecutor(toolRegistry, [{
+      toolName: "searchProducts",
+      fieldToSlot: {
+        matchType: "match_type",
+        results: "matched_products"
+      }
+    }]),
+    agent: new DefaultAgentRuntime(flows, intents, slots)
+  });
+
+  return { runtime, sessions, events, flowResults, flows };
+}
+
+export function message(text: string, overrides: Partial<IncomingMessage> = {}): IncomingMessage {
+  return {
+    userId: "user-1",
+    sessionId: "session-1",
+    tenantId: "tenant-1",
+    channel: "test",
+    message: text,
+    metadata: {},
+    ...overrides
+  };
+}

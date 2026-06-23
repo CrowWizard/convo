@@ -1,0 +1,17 @@
+name: query_shipping
+intent: query_shipping
+initial_state: collect_order
+states:
+  collect_order:
+    slot: orderId
+    prompt: 请提供需要查询物流的订单号。
+    next: query_shipping
+  query_shipping:
+    tool:
+      name: queryShipping
+      input:
+        orderId: "$slots.orderId"
+    next: done
+  done:
+    terminal: true
+    prompt: 物流信息已查询完成，请查看当前订单状态。

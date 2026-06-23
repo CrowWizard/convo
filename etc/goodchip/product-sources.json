@@ -1,0 +1,26 @@
+{
+  "type": "taobao",
+  "url": "https://goodchip.taobao.com",
+  "USER_DATA_DIR": "etc/goodchip/.browser-profile",
+  "HEADLESS": false,
+  "shopName": "知芯电子",
+  "shopUrl": "https://goodchip.taobao.com",
+  "sourcePlatform": "taobao",
+  "categories": [
+    {
+      "label": "所有宝贝",
+      "category": "所有宝贝",
+      "url": "https://goodchip.taobao.com/category.htm"
+    }
+  ],
+  "itemUrls": [],
+  "limits": {
+    "maxCategoryPages": 6,
+    "maxItems": 80,
+    "pageTimeoutMs": 30000
+  },
+  "output": {
+    "generatedFile": "etc/goodchip/products.generated.json",
+    "applyFile": "etc/goodchip/products.json"
+  }
+}

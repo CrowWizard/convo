@@ -1,0 +1,27 @@
+name: request_test_quota
+intent: request_test_quota
+initial_state: collect_spec
+
+states:
+  collect_spec:
+    slot: product_spec
+    prompt: "您想测试哪个模型通道？"
+    next: collect_scenario
+
+  collect_scenario:
+    slot: usage_scenario
+    prompt: "您的使用场景是？（项目方/工具站/工作流/矩阵号）"
+    next: create_test
+
+  create_test:
+    tool:
+      name: createTestQuota
+      input:
+        product_id: "$slots.product_spec"
+        product_spec: "$slots.product_spec"
+        usage_scenario: "$slots.usage_scenario"
+    next: result
+
+  result:
+    prompt: "测试额度已发放，请查看。稳定跑量可随时联系商务，支持更优价格和专属并发。"
+    terminal: true

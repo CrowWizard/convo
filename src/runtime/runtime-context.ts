@@ -1,0 +1,87 @@
+import { z } from "zod";
+import type { FlowRuntimeState, FlowSnapshot } from "../flow/flow-types.js";
+import type { IncomingMessage } from "../types/message.js";
+
+export type TempState = {
+  toolResults: Record<string, unknown>;
+  knowledgeResults: Record<string, unknown>[];
+};
+
+export type UserState = {
+  id: string;
+  tenantId: string;
+  profile: Record<string, unknown>;
+};
+
+export type TenantState = {
+  id: string;
+  settings: Record<string, unknown>;
+};
+
+const flowRuntimeStateSchema: z.ZodType<FlowRuntimeState> = z.object({
+  flowName: z.string().min(1),
+  flowVersion: z.number().int().positive().optional(),
+  currentState: z.string().min(1),
+  slots: z.record(z.unknown()),
+  completed: z.boolean()
+});
+
+const flowSnapshotSchema: z.ZodType<FlowSnapshot> = z.object({
+  flowName: z.string().min(1),
+  flowVersion: z.number().int().positive().optional(),
+  currentState: z.string().min(1),
+  slots: z.record(z.unknown())
+});
+
+export const sessionStateSchema = z.object({
+  id: z.string().min(1),
+  tenantId: z.string().min(1),
+  userId: z.string().min(1),
+  channel: z.string().min(1),
+  activeFlow: flowRuntimeStateSchema.optional(),
+  flowStates: z.record(flowRuntimeStateSchema).default({}),
+  flowStack: z.array(flowSnapshotSchema).default([]),
+  slots: z.record(z.unknown()).default({}),
+  metadata: z.record(z.unknown()).default({})
+});
+
+export type SessionState = z.infer<typeof sessionStateSchema>;
+
+export type RuntimeContext = {
+  message: IncomingMessage;
+  temp: TempState;
+  session: SessionState;
+  user: UserState;
+  tenant: TenantState;
+};
+
+export function createSessionState(message: IncomingMessage): SessionState {
+  return {
+    id: message.sessionId,
+    tenantId: message.tenantId,
+    userId: message.userId,
+    channel: message.channel,
+    flowStates: {},
+    flowStack: [],
+    slots: {},
+    metadata: message.metadata
+  };
+}
+
+export function createRuntimeContext(
+  message: IncomingMessage,
+  session: SessionState,
+  user: UserState,
+  tenant: TenantState = { id: message.tenantId, settings: {} }
+): RuntimeContext {
+  return {
+    message,
+    session,
+    user,
+    tenant,
+    temp: {
+      toolResults: {},
+      knowledgeResults: []
+    }
+  };
+}

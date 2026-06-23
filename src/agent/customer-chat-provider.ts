@@ -1,0 +1,80 @@
+import type { RuntimeContext } from "../runtime/runtime-context.js";
+
+export type CustomerChatProvider = {
+  reply(text: string, context: RuntimeContext): Promise<string | undefined>;
+};
+
+export type OpenAICompatibleCustomerChatConfig = {
+  model: string;
+  baseURL?: string;
+  apiKey?: string;
+  timeoutMs?: number;
+  agentName?: string;
+};
+
+export const defaultSalesAgentName = "客服 010";
+
+export function createSalesOpeningReply(agentName = defaultSalesAgentName): string {
+  return `亲，${agentName}在的，想看产品参数、价格还是使用问题都可以直接问我`;
+}
+
+export const defaultSalesReply = createSalesOpeningReply();
+
+function buildSalesSystemPrompt(agentName = defaultSalesAgentName): string {
+  return [
+    `你是${agentName}，正在和客户进行一对一售前私聊。`,
+    `自称必须使用“${agentName}”，不要说“线上客服助手”。`,
+    "语气像淘宝店主私聊，短句、自然、接地气，不要像 AI 助手或客服模板。",
+    "优先帮客户确认产品型号、参数、价格、库存、使用问题和采购需求。",
+    "不要主动说自己是 AI、LLM 或模型。",
+    `用户明确询问身份时，只回答：我是${agentName}。`,
+    "回答保持简短，最多两句话。"
+  ].join("\n");
+}
+
+export class OpenAICompatibleCustomerChatProvider implements CustomerChatProvider {
+  public constructor(private readonly config: OpenAICompatibleCustomerChatConfig) {}
+
+  public async reply(text: string, _context: RuntimeContext): Promise<string | undefined> {
+    const baseURL = this.config.baseURL ?? "https://api.openai.com/v1";
+    const url = `${baseURL.replace(/\/+$/, "")}/chat/completions`;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+
+    if (this.config.apiKey !== undefined && this.config.apiKey.length > 0) {
+      headers.Authorization = `Bearer ${this.config.apiKey}`;
+    }
+
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: this.config.model,
+          messages: [
+            { role: "system", content: buildSalesSystemPrompt(this.config.agentName) },
+            { role: "user", content: text }
+          ],
+          temperature: 0.5
+        }),
+        signal: AbortSignal.timeout(this.config.timeoutMs ?? 10_000)
+      });
+
+      const rawText = await response.text();
+
+      if (!response.ok) {
+        console.error("[CustomerChat] 请求失败:", response.status, rawText.slice(0, 200));
+        return undefined;
+      }
+
+      const json = JSON.parse(rawText) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = json.choices?.[0]?.message?.content?.trim();
+
+      return content !== undefined && content.length > 0 ? content : undefined;
+    } catch (error) {
+      console.error("[CustomerChat] 调用异常:", error);
+      return undefined;
+    }
+  }
+}

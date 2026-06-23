@@ -1,0 +1,123 @@
+import { defaultSalesAgentName } from "../agent/customer-chat-provider.js";
+import { FlowRegistry } from "../flow/flow-registry.js";
+import type { FlowDefinition } from "../flow/flow-types.js";
+import { IntentoAdapter } from "../intent/intento-adapter.js";
+import type { IntentRecognitionAdapter } from "../intent/intent-recognition-adapter.js";
+import { RuleBasedIntentRecognitionAdapter } from "../intent/rule-based-adapter.js";
+import type { RuntimeContext } from "./runtime-context.js";
+import type { ActiveTenantConfig, TenantConfigStore } from "../tenant/tenant-config-store.js";
+
+export type TenantAgentRuntimeConfig = {
+  flows: FlowRegistry;
+  intents: IntentRecognitionAdapter;
+  defaultAgentName: string;
+};
+
+export interface TenantRuntimeConfigResolver {
+  getActiveTenant(tenantId: string): Promise<ActiveTenantConfig | undefined>;
+  resolveAgentConfig(context: RuntimeContext): Promise<TenantAgentRuntimeConfig>;
+  getFlowDefinition(tenantId: string, flowName: string, flowVersion?: number): Promise<FlowDefinition | undefined>;
+  getPublishedFlowVersion(tenantId: string, flowName: string): Promise<number | undefined>;
+}
+
+export type StoreBackedTenantRuntimeConfigOptions = {
+  intentoModel?: string | undefined;
+  intentoBaseUrl?: string | undefined;
+  intentoApiKey?: string | undefined;
+  defaultAgentName?: string | undefined;
+};
+
+export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConfigResolver {
+  public constructor(
+    private readonly store: TenantConfigStore,
+    private readonly options: StoreBackedTenantRuntimeConfigOptions = {}
+  ) {}
+
+  public getActiveTenant(tenantId: string): Promise<ActiveTenantConfig | undefined> {
+    return this.store.getActiveTenant(tenantId);
+  }
+
+  public async resolveAgentConfig(context: RuntimeContext): Promise<TenantAgentRuntimeConfig> {
+    const tenantId = context.session.tenantId;
+    const [flows, intents, defaultAgent] = await Promise.all([
+      this.store.getPublishedFlows(tenantId),
+      this.store.getPublishedIntents(tenantId),
+      this.store.getDefaultAgent(tenantId)
+    ]);
+
+    return {
+      flows: new FlowRegistry(flows.map((flow) => flow.definition)),
+      intents: this.createIntentAdapter(intents),
+      defaultAgentName: defaultAgent?.displayName ?? this.options.defaultAgentName ?? defaultSalesAgentName
+    };
+  }
+
+  public async getFlowDefinition(
+    tenantId: string,
+    flowName: string,
+    flowVersion?: number
+  ): Promise<FlowDefinition | undefined> {
+    if (flowVersion !== undefined) {
+      return (await this.store.getPublishedFlow(tenantId, flowName, flowVersion))?.definition;
+    }
+
+    return (await this.store.getPublishedFlows(tenantId)).find((flow) => flow.flowName === flowName)?.definition;
+  }
+
+  public async getPublishedFlowVersion(tenantId: string, flowName: string): Promise<number | undefined> {
+    return (await this.store.getPublishedFlows(tenantId)).find((flow) => flow.flowName === flowName)?.version;
+  }
+
+  private createIntentAdapter(intents: Awaited<ReturnType<TenantConfigStore["getPublishedIntents"]>>): IntentRecognitionAdapter {
+    if (
+      intents === undefined ||
+      intents.projectDescription.length === 0 ||
+      intents.intents.length === 0 ||
+      this.options.intentoModel === undefined ||
+      this.options.intentoApiKey === undefined
+    ) {
+      return new RuleBasedIntentRecognitionAdapter();
+    }
+
+    const config: ConstructorParameters<typeof IntentoAdapter>[0] = {
+      projectDescription: intents.projectDescription,
+      intents: intents.intents,
+      model: this.options.intentoModel,
+      apiKey: this.options.intentoApiKey
+    };
+
+    if (this.options.intentoBaseUrl !== undefined) {
+      config.baseURL = this.options.intentoBaseUrl;
+    }
+
+    return new IntentoAdapter(config);
+  }
+}
+
+export class StaticTenantRuntimeConfigResolver implements TenantRuntimeConfigResolver {
+  public constructor(
+    private readonly flows: FlowRegistry,
+    private readonly intents: IntentRecognitionAdapter,
+    private readonly defaultAgentName = defaultSalesAgentName
+  ) {}
+
+  public async getActiveTenant(tenantId: string): Promise<ActiveTenantConfig | undefined> {
+    return { id: tenantId, name: tenantId, status: "active", settings: {} };
+  }
+
+  public async resolveAgentConfig(_context: RuntimeContext): Promise<TenantAgentRuntimeConfig> {
+    return {
+      flows: this.flows,
+      intents: this.intents,
+      defaultAgentName: this.defaultAgentName
+    };
+  }
+
+  public async getFlowDefinition(_tenantId: string, flowName: string): Promise<FlowDefinition | undefined> {
+    return this.flows.getByName(flowName);
+  }
+
+  public async getPublishedFlowVersion(_tenantId: string, _flowName: string): Promise<number | undefined> {
+    return undefined;
+  }
+}

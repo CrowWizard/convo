@@ -1,0 +1,33 @@
+name: bulk_order
+intent: bulk_order
+initial_state: collect_spec
+
+states:
+  collect_spec:
+    slot: product_spec
+    prompt: "您要采购哪个模型通道？"
+    next: collect_volume
+
+  collect_volume:
+    slot: expected_volume
+    prompt: "预期日均调用量或并发数大概多少？"
+    next: collect_contact
+
+  collect_contact:
+    slot: contact_info
+    prompt: "请留下联系方式（微信/TG），商务会尽快对接。"
+    next: submit
+
+  submit:
+    tool:
+      name: createOrder
+      input:
+        product_id: "$slots.product_spec"
+        product_spec: "$slots.product_spec"
+        expected_volume: "$slots.expected_volume"
+        contact_info: "$slots.contact_info"
+    next: confirmed
+
+  confirmed:
+    prompt: "已收到，商务会尽快联系您，感谢信任！"
+    terminal: true

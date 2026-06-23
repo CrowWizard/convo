@@ -1,0 +1,92 @@
+name: technical_support
+intent: technical_support
+initial_state: collect_customer_last_name
+
+states:
+  collect_customer_last_name:
+    slot: customer_last_name
+    prompt: "方便问下您贵姓吗？后面我就直接称呼您"
+    next: collect_model
+
+  collect_model:
+    slot: product_model
+    prompt: "$slots.customer_last_name总，您现在用的是哪个型号？"
+    next: collect_issue
+
+  collect_issue:
+    slot: issue_description
+    prompt: "您把现场情况简单说下就行，比如接线后没反应、输出不对、通信连不上这类"
+    next: lookup_kb
+
+  lookup_kb:
+    tool:
+      name: searchKnowledgeBase
+      input:
+        model: "$slots.product_model"
+        issue: "$slots.issue_description"
+    next: check_kb
+
+  check_kb:
+    slot: kb_result
+    transitions:
+      found: show_solution
+      not_found: escalate
+    prompt: "我翻下资料哈，稍等一下～"
+
+  show_solution:
+    tool:
+      name: formatTechReply
+      input:
+        solution: "$slots.kb_content"
+        model: "$slots.product_model"
+    next: follow_up
+
+  escalate:
+    prompt: "$slots.customer_last_name总，这个情况我这边不好直接拍板，让工程师看一下更稳"
+    next: collect_contact
+
+  collect_contact:
+    slot: contact
+    prompt: "您留个微信或手机号，我把情况转给工程师"
+    next: confirm_details
+
+  confirm_details:
+    slot: confirmation
+    transitions:
+      可以: confirmed
+      好: confirmed
+      对: confirmed
+      确认: confirmed
+      没问题: confirmed
+      不对: collect_correction
+      不是: collect_correction
+      改一下: collect_correction
+      default: confirmed
+    prompt: "$slots.customer_last_name总，我确认下：型号是 $slots.product_model，问题是 $slots.issue_description，联系方式 $slots.contact。这样转给工程师可以吗？"
+
+  collect_correction:
+    slot: correction_detail
+    prompt: "好，您把要改的地方再发我一下，我按新的情况转"
+    next: correction_done
+
+  correction_done:
+    prompt: "收到，我先按您新说的整理，确认后再转工程师"
+    terminal: true
+
+  confirmed:
+    tool:
+      name: createSupportTicket
+      input:
+        customer_last_name: "$slots.customer_last_name"
+        model: "$slots.product_model"
+        issue: "$slots.issue_description"
+        contact: "$slots.contact"
+    next: done
+
+  follow_up:
+    prompt: "$slots.customer_last_name总，您先按这个试一下；要是还不行，我再帮您转工程师看"
+    terminal: true
+
+  done:
+    prompt: "好嘞，$slots.customer_last_name总，我已经转给工程师了，他会尽快联系您"
+    terminal: true

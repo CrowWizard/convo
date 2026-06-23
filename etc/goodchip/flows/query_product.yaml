@@ -1,0 +1,49 @@
+name: query_product
+intent: query_product
+initial_state: collect_category
+
+states:
+  collect_category:
+    slot: product_category
+    prompt: "您看的是电压电流计、温控驱动这类，还是激光驱动、探头这些？直接发型号也行"
+    next: collect_concern
+
+  collect_concern:
+    slot: spec_concern
+    prompt: "您主要想确认参数还是价格库存？把关心的点直接发我就行"
+    next: search
+
+  search:
+    tool:
+      name: searchProducts
+      input:
+        query: "$slots.product_category"
+    next: check_results
+
+  check_results:
+    slot: match_type
+    transitions:
+      single: show_product
+      multiple: disambiguate
+      none: no_product
+    prompt: "稍等哈，帮你查一下～"
+
+  show_product:
+    tool:
+      name: formatProductReply
+      input:
+        products: "$slots.matched_products"
+        concern: "$slots.spec_concern"
+    next: follow_up
+
+  disambiguate:
+    prompt: "有好几款都挺合适的，亲能说一下具体要哪个型号不？或者你告诉我用在哪，我帮你挑"
+    next: collect_category
+
+  no_product:
+    prompt: "这个我这边没直接查到现货。您把用途和大概参数发我，我看看能不能找替代款或者走定制"
+    terminal: true
+
+  follow_up:
+    prompt: "要是量大或者有定制需求随时说，科研项目可以优惠，对公转账和开票都支持的～"
+    terminal: true

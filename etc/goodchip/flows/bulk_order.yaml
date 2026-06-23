@@ -1,0 +1,67 @@
+name: bulk_order
+intent: bulk_order
+initial_state: collect_customer_last_name
+
+states:
+  collect_customer_last_name:
+    slot: customer_last_name
+    prompt: "方便问下您贵姓吗？后面我就按这个称呼您"
+    next: collect_category
+
+  collect_category:
+    slot: product_category
+    prompt: "$slots.customer_last_name总，您这边主要要采哪类产品？直接说型号也行"
+    next: collect_quantity
+
+  collect_quantity:
+    slot: quantity
+    prompt: "大概多少数量？我好按量给您问价格"
+    next: collect_custom
+
+  collect_custom:
+    slot: custom_requirement
+    prompt: "参数上有特殊要求的话也一起发我，比如量程、通信、结构这些；常规款的话您直接说按常规来"
+    next: collect_contact
+
+  collect_contact:
+    slot: contact_info
+    prompt: "留个微信或手机号吧，我把需求整理好让商务直接给您报价"
+    next: confirm_details
+
+  confirm_details:
+    slot: confirmation
+    transitions:
+      可以: submit
+      好: submit
+      对: submit
+      确认: submit
+      没问题: submit
+      不对: collect_correction
+      不是: collect_correction
+      改一下: collect_correction
+      default: submit
+    prompt: "$slots.customer_last_name总，我跟您对一下：产品是 $slots.product_category，数量大概 $slots.quantity，参数需求是 $slots.custom_requirement，联系方式是 $slots.contact_info。这样我发给商务可以吗？"
+
+  collect_correction:
+    slot: correction_detail
+    prompt: "行，$slots.customer_last_name总，您把要改的地方直接发我，我重新整理"
+    next: correction_done
+
+  correction_done:
+    prompt: "收到，我先按您新说的整理，确认好后再给商务"
+    terminal: true
+
+  submit:
+    tool:
+      name: createBulkOrderRequest
+      input:
+        customer_last_name: "$slots.customer_last_name"
+        category: "$slots.product_category"
+        quantity: "$slots.quantity"
+        custom_requirement: "$slots.custom_requirement"
+        contact_info: "$slots.contact_info"
+    next: confirmed
+
+  confirmed:
+    prompt: "好嘞，$slots.customer_last_name总，需求我记好了。商务会尽快联系您，量大价格可以再谈，开票和对公也都可以"
+    terminal: true
