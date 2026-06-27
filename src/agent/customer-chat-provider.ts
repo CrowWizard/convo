@@ -1,7 +1,12 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 
 export type CustomerChatProvider = {
-  reply(text: string, context: RuntimeContext): Promise<string | undefined>;
+  reply(text: string, context: RuntimeContext, agent?: CustomerChatAgent): Promise<string | undefined>;
+};
+
+export type CustomerChatAgent = {
+  name: string;
+  personaPrompt?: string | undefined;
 };
 
 export type OpenAICompatibleCustomerChatConfig = {
@@ -20,22 +25,25 @@ export function createSalesOpeningReply(agentName = defaultSalesAgentName): stri
 
 export const defaultSalesReply = createSalesOpeningReply();
 
-function buildSalesSystemPrompt(agentName = defaultSalesAgentName): string {
-  return [
-    `你是${agentName}，正在和客户进行一对一售前私聊。`,
-    `自称必须使用“${agentName}”，不要说“线上客服助手”。`,
+function buildSalesSystemPrompt(agent: CustomerChatAgent = { name: defaultSalesAgentName }): string {
+  const baseRules = [
+    agent.personaPrompt,
+    `你是${agent.name}，正在和客户进行一对一售前私聊。`,
+    `自称必须使用“${agent.name}”，不要说“线上客服助手”。`,
     "语气像淘宝店主私聊，短句、自然、接地气，不要像 AI 助手或客服模板。",
     "优先帮客户确认产品型号、参数、价格、库存、使用问题和采购需求。",
     "不要主动说自己是 AI、LLM 或模型。",
-    `用户明确询问身份时，只回答：我是${agentName}。`,
+    `用户明确询问身份时，只回答：我是${agent.name}。`,
     "回答保持简短，最多两句话。"
-  ].join("\n");
+  ];
+
+  return baseRules.filter((line): line is string => line !== undefined && line.length > 0).join("\n");
 }
 
 export class OpenAICompatibleCustomerChatProvider implements CustomerChatProvider {
   public constructor(private readonly config: OpenAICompatibleCustomerChatConfig) {}
 
-  public async reply(text: string, _context: RuntimeContext): Promise<string | undefined> {
+  public async reply(text: string, _context: RuntimeContext, agent?: CustomerChatAgent): Promise<string | undefined> {
     const baseURL = this.config.baseURL ?? "https://api.openai.com/v1";
     const url = `${baseURL.replace(/\/+$/, "")}/chat/completions`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -51,7 +59,7 @@ export class OpenAICompatibleCustomerChatProvider implements CustomerChatProvide
         body: JSON.stringify({
           model: this.config.model,
           messages: [
-            { role: "system", content: buildSalesSystemPrompt(this.config.agentName) },
+            { role: "system", content: buildSalesSystemPrompt(agent ?? { name: this.config.agentName ?? defaultSalesAgentName }) },
             { role: "user", content: text }
           ],
           temperature: 0.5

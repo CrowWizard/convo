@@ -81,12 +81,18 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
       schema: createOrderInputSchema,
       execute: async (input, context) => {
         const parsed = input as z.infer<typeof createOrderInputSchema>;
+        const product = await requireTenantProduct(catalog, context, parsed.product_id);
+
+        if (product === undefined) {
+          return productNotFound(parsed.product_id, context.session.tenantId);
+        }
 
         return {
           success: true,
           orderId: `ORD-${randomUUID()}`,
           tenantId: context.session.tenantId,
           productId: parsed.product_id,
+          productName: product.name,
           productSpec: parsed.product_spec,
           volume: parsed.expected_volume,
           contact: parsed.contact_info,
@@ -99,18 +105,42 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
       schema: createTestQuotaInputSchema,
       execute: async (input, context) => {
         const parsed = input as z.infer<typeof createTestQuotaInputSchema>;
+        const product = await requireTenantProduct(catalog, context, parsed.product_id);
+
+        if (product === undefined) {
+          return productNotFound(parsed.product_id, context.session.tenantId);
+        }
 
         return {
           success: true,
           quotaId: `QUOTA-${randomUUID()}`,
           tenantId: context.session.tenantId,
           productId: parsed.product_id,
+          productName: product.name,
           productSpec: parsed.product_spec,
           message: `已为 ${parsed.product_spec} 开通测试额度，请查收。`,
         };
       },
     },
   ];
+}
+
+async function requireTenantProduct(
+  catalog: ProductCatalog,
+  context: RuntimeContext,
+  productId: string
+): Promise<ProductEntry | undefined> {
+  return catalog.getById(context.session.tenantId, productId);
+}
+
+function productNotFound(productId: string, tenantId: string): Record<string, unknown> {
+  return {
+    success: false,
+    error: "product_not_found",
+    tenantId,
+    productId,
+    message: "当前租户下未找到该产品，无法继续处理。"
+  };
 }
 
 function formatProductSummary(p: ProductEntry): Record<string, unknown> {

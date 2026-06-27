@@ -22,9 +22,6 @@ export async function registerChannelWebhookController(
       request.log.info({
         channel,
         routeTenantId,
-        headers: request.headers,
-        body: request.body,
-        rawBody: rawBody?.toString("utf8"),
         rawBodyLength: rawBody?.length ?? 0
       }, "channel webhook received");
 
@@ -46,11 +43,16 @@ export async function registerChannelWebhookController(
         channel,
         tenantId: verification.tenantId,
         accepted: messages.length,
-        messages
+        messageIds: messages.map((message) => message.messageId)
       }, "channel webhook normalized");
 
       for (const message of messages) {
-        request.log.info({ channel, tenantId: message.tenantId, message }, "channel webhook enqueueing message");
+        request.log.info({
+          channel,
+          tenantId: message.tenantId,
+          messageId: message.messageId,
+          sessionId: message.sessionId
+        }, "channel webhook enqueueing message");
         await enqueueWithTimeout(queue, message);
       }
 

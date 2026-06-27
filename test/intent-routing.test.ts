@@ -10,6 +10,13 @@ describe("intent routing", () => {
     await expect(adapter.recognize("查询物流")).resolves.toMatchObject({ intent: "query_shipping" });
   });
 
+  it("limits rule fallback to tenant published intents", async () => {
+    const adapter = new RuleBasedIntentRecognitionAdapter(["greeting"]);
+
+    await expect(adapter.recognize("claude 有货吗")).resolves.toBeUndefined();
+    await expect(adapter.recognize("你好，介绍一下")).resolves.toMatchObject({ intent: "greeting" });
+  });
+
   it("falls back to sales chat for unknown intents", async () => {
     const { runtime } = await createTestRuntime();
     const reply = await runtime.handleMessage(message("随便聊聊"));

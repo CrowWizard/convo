@@ -4,6 +4,8 @@ import { loadFlowsFromDirectory } from "../src/flow/flow-loader.js";
 import { FlowRegistry } from "../src/flow/flow-registry.js";
 import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
 import type { IntentRecognitionAdapter } from "../src/intent/intent-recognition-adapter.js";
+import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-runtime-config.js";
+import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
 import { SlotManager } from "../src/slot/slot-manager.js";
 import { createRuntimeContext, createSessionState } from "../src/runtime/runtime-context.js";
 import { message } from "./helpers.js";
@@ -139,6 +141,30 @@ describe("DefaultAgentRuntime", () => {
 
     await expect(agent.decide(context)).resolves.toEqual({
       decisions: [{ type: "reply", reply: "亲，客服 011在的，想看产品参数、价格还是使用问题都可以直接问我" }]
+    });
+  });
+
+  it("passes tenant agent persona to sales customer chat", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.agents.set("tenant-1", {
+      tenantId: "tenant-1",
+      agentId: "sales-900",
+      displayName: "客服 900",
+      personaPrompt: "只用极简风回答。",
+      isDefault: true,
+      status: "active",
+      settings: {}
+    });
+    const resolver = new StoreBackedTenantRuntimeConfigResolver(store);
+    const agent = new DefaultAgentRuntime(resolver, new SlotManager(), {
+      reply: async (_text, _context, salesAgent) => `${salesAgent?.name}:${salesAgent?.personaPrompt}`
+    });
+    const incoming = message("你是谁");
+    const session = createSessionState(incoming);
+    const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
+
+    await expect(agent.decide(context)).resolves.toEqual({
+      decisions: [{ type: "reply", reply: "客服 900:只用极简风回答。" }]
     });
   });
 });

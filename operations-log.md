@@ -82,3 +82,5 @@
 | 2026-06-23 20:21 CST | 重命名通用商品抓取脚本 | 已将 `etc/scrape-goodchip-products.ts` 重命名为 `etc/scrape-products.ts`，同步更新 `package.json` 脚本引用和脚本 usage 文案。 |
 | 2026-06-23 20:30 CST | 明确分类页到商品详情抓取配置 | 已将 `etc/goodchip/product-sources.json` 的 `categoryUrls` 改为 `categories`，每个分类配置 `url`，`etc/scrape-products.ts` 从分类 URL 发现 item URL、去重后遍历详情页抽取商品数据；配置校验、抓取脚本类型检查和 `npm run build` 均通过。 |
 | 2026-06-23 20:38 CST | 统一商品清洗环境变量命名 | 已将通用抓取脚本的 AI 清洗环境变量从 `GOODCHIP_CLEANER_*` 改为 `PRODUCT_CLEANER_*`，同步更新 `.env.example` 和脚本提示文案。 |
+| 2026-06-27 18:56 CST | 补齐多租户运行时计划缺口 | 已将租户默认客服 `persona_prompt` 传入 AI 客服兜底、将规则 intent fallback 限制在租户 published intents 内、支持 Libredesk `external_tenant_id` 查找、收敛 webhook/adapter 敏感日志、并在产品下单/测试额度工具中按当前 tenant 校验 `product_id`。 |
+| 2026-06-27 18:57 CST | 验证多租户补齐变更 | `pnpm build` 通过；`pnpm test:run` 通过，14 个测试文件、92 个测试全部通过。 |

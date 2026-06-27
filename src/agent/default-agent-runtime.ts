@@ -81,7 +81,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
     return this.plan({
       type: "reply",
-      reply: await this.createSalesFallbackReply(context, config.defaultAgentName)
+      reply: await this.createSalesFallbackReply(context, config)
     });
   }
 
@@ -156,10 +156,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
     return this.plan({ type: "reply", reply });
   }
 
-  private async createSalesFallbackReply(context: RuntimeContext, defaultAgentName: string): Promise<string> {
-    const reply = await this.customerChat?.reply(context.message.message, context);
+  private async createSalesFallbackReply(context: RuntimeContext, config: TenantAgentRuntimeConfig): Promise<string> {
+    const reply = await this.customerChat?.reply(context.message.message, context, {
+      name: config.defaultAgentName,
+      personaPrompt: config.defaultAgentPersonaPrompt
+    });
 
-    return reply ?? createSalesOpeningReply(defaultAgentName);
+    return reply ?? createSalesOpeningReply(config.defaultAgentName);
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {

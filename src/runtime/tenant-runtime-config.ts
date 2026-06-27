@@ -11,6 +11,7 @@ export type TenantAgentRuntimeConfig = {
   flows: FlowRegistry;
   intents: IntentRecognitionAdapter;
   defaultAgentName: string;
+  defaultAgentPersonaPrompt?: string | undefined;
 };
 
 export interface TenantRuntimeConfigResolver {
@@ -45,11 +46,17 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
       this.store.getDefaultAgent(tenantId)
     ]);
 
-    return {
+    const result: TenantAgentRuntimeConfig = {
       flows: new FlowRegistry(flows.map((flow) => flow.definition)),
       intents: this.createIntentAdapter(intents),
       defaultAgentName: defaultAgent?.displayName ?? this.options.defaultAgentName ?? defaultSalesAgentName
     };
+
+    if (defaultAgent?.personaPrompt !== undefined && defaultAgent.personaPrompt.length > 0) {
+      result.defaultAgentPersonaPrompt = defaultAgent.personaPrompt;
+    }
+
+    return result;
   }
 
   public async getFlowDefinition(
@@ -71,12 +78,17 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
   private createIntentAdapter(intents: Awaited<ReturnType<TenantConfigStore["getPublishedIntents"]>>): IntentRecognitionAdapter {
     if (
       intents === undefined ||
+      intents.intents.length === 0
+    ) {
+      return new RuleBasedIntentRecognitionAdapter();
+    }
+
+    if (
       intents.projectDescription.length === 0 ||
-      intents.intents.length === 0 ||
       this.options.intentoModel === undefined ||
       this.options.intentoApiKey === undefined
     ) {
-      return new RuleBasedIntentRecognitionAdapter();
+      return new RuleBasedIntentRecognitionAdapter(intents.intents.map((intent) => intent.intentCode));
     }
 
     const config: ConstructorParameters<typeof IntentoAdapter>[0] = {

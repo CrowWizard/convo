@@ -341,6 +341,56 @@ describe("LibredeskAdapter", () => {
     });
   });
 
+  it("verify should resolve DB channel config by external tenant id", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.channels.push({
+      tenantId: "tenant-internal",
+      channel: ChannelType.Libredesk,
+      externalTenantId: "libredesk-external",
+      inboxId: null,
+      status: "active",
+      config: { webhookSecret: "external-secret" }
+    });
+    const dbAdapter = new LibredeskAdapter([], store);
+    const payload = createCurrentLibredeskPayload();
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", "external-secret").update(rawBody).digest("hex");
+
+    await expect(dbAdapter.verify({
+      headers: {
+        "x-libredesk-tenant-id": "libredesk-external",
+        "x-libredesk-signature": signature
+      },
+      body: payload,
+      rawBody
+    })).resolves.toEqual({ tenantId: "tenant-internal" });
+  });
+
+  it("verify should not fall back to inbox when explicit external tenant mismatches", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.channels.push({
+      tenantId: "tenant-internal",
+      channel: ChannelType.Libredesk,
+      externalTenantId: "libredesk-external",
+      inboxId: "inbox-1",
+      status: "active",
+      config: { webhookSecret: "external-secret" }
+    });
+    const dbAdapter = new LibredeskAdapter([], store);
+    const payload = createLibredeskWebhookPayload();
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", "external-secret").update(rawBody).digest("hex");
+
+    await expect(dbAdapter.verify({
+      headers: {
+        "x-libredesk-tenant-id": "wrong-external",
+        "x-libredesk-signature": signature
+      },
+      body: payload,
+      rawBody
+    })).resolves.toBeNull();
+  });
+
   it("logs should not include Libredesk channel credentials", async () => {
     const logPayloads: unknown[] = [];
     const safeLogAdapter = new LibredeskAdapter([{
@@ -352,11 +402,16 @@ describe("LibredeskAdapter", () => {
       apiSecret: "api-secret-value"
     }]);
     const rawBody = JSON.stringify({ ok: true });
+    const expectedSignature = createHmac("sha256", "super-secret").update(rawBody).digest("hex");
 
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     await safeLogAdapter.verify({
       tenantId: "safe-log",
-      headers: { "x-libredesk-signature": "sha256=bad" },
+      headers: {
+        "x-libredesk-signature": "sha256=bad",
+        authorization: "Bearer should-not-log",
+        cookie: "session=should-not-log"
+      },
       body: { ok: true },
       rawBody,
       log: {
@@ -377,6 +432,10 @@ describe("LibredeskAdapter", () => {
     expect(serialized).not.toContain("super-secret");
     expect(serialized).not.toContain("api-key-secret");
     expect(serialized).not.toContain("api-secret-value");
+    expect(serialized).not.toContain("x-libredesk-signature");
+    expect(serialized).not.toContain("should-not-log");
+    expect(serialized).not.toContain(expectedSignature);
+    expect(serialized).not.toContain(rawBody);
   });
 
   it("channel registry should not register Libredesk without tenant config", () => {

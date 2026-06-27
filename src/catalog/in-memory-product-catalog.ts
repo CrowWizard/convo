@@ -5,7 +5,7 @@ export class InMemoryProductCatalog implements ProductCatalog {
 
   public constructor(initialProducts: ProductEntry[] = []) {
     for (const product of initialProducts) {
-      this.products.set(product.id, product);
+      this.products.set(this.key(product.tenantId, product.id), product);
     }
   }
 
@@ -18,11 +18,7 @@ export class InMemoryProductCatalog implements ProductCatalog {
   }
 
   public async getById(tenantId: string, productId: string): Promise<ProductEntry | undefined> {
-    const product = this.products.get(productId);
-    if (product === undefined || product.tenantId !== tenantId) {
-      return undefined;
-    }
-    return product;
+    return this.products.get(this.key(tenantId, productId));
   }
 
   public async list(tenantId: string, category?: string): Promise<ProductEntry[]> {
@@ -35,6 +31,10 @@ export class InMemoryProductCatalog implements ProductCatalog {
       if (category !== undefined && p.category !== category) return false;
       return true;
     });
+  }
+
+  private key(tenantId: string, productId: string): string {
+    return `${tenantId}:${productId}`;
   }
 
   private fuzzyMatch(products: ProductEntry[], query: string, searchableFields?: string[]): ProductEntry[] {

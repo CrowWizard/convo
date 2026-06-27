@@ -84,16 +84,14 @@ export class LibredeskAdapter implements ChannelAdapter {
     const tenantIdFromBody = this.resolveTenantFromBody(parsedRequest.body);
     const inboxId = this.resolveInboxIdFromBody(parsedRequest.body);
     const tenantId = tenantIdFromRoute ?? tenantIdFromHeader ?? tenantIdFromBody;
-    const config = await this.resolveConfig({ tenantId, inboxId });
+    const config = await this.resolveConfig({ tenantId, externalTenantId: tenantIdFromHeader, inboxId });
 
     this.debug(parsedRequest, "libredesk verify started", {
-      headers: parsedRequest.headers,
-      body: parsedRequest.body,
-      rawBody: this.rawBodyToString(parsedRequest.rawBody),
       rawBodyLength: this.rawBodyLength(parsedRequest.rawBody),
       tenantIdFromRoute,
-      tenantIdFromHeader,
       tenantIdFromBody,
+      externalTenantIdFromHeader: tenantIdFromHeader,
+      inboxId,
       resolvedTenantId: config?.tenantId ?? tenantId,
       knownTenantIds: [...this.configsByTenant.keys()],
       knownInboxIds: [...this.tenantByInbox.keys()]
@@ -119,21 +117,18 @@ export class LibredeskAdapter implements ChannelAdapter {
 
     const signature = this.readHeader(parsedRequest, "x-libredesk-signature");
     const payload = parsedRequest.rawBody;
-    const expectedSignature = payload === undefined ? undefined : this.createSignature(payload, config.webhookSecret);
 
-    this.debug(parsedRequest, "libredesk verify signature details", {
+    this.debug(parsedRequest, "libredesk verify signature checked", {
       tenantId: config.tenantId,
-      signatureHeader: signature,
-      expectedSignature,
-      rawPayloadForSignature: this.rawBodyToString(payload)
+      hasSignatureHeader: signature !== undefined,
+      rawBodyLength: this.rawBodyLength(payload)
     });
 
     if (signature === undefined || payload === undefined || !this.isValidSignature(payload, signature, config.webhookSecret)) {
       this.warn(parsedRequest, "libredesk verify rejected: signature mismatch", {
         tenantId: config.tenantId,
-        signatureHeader: signature,
-        expectedSignature,
-        rawPayloadForSignature: this.rawBodyToString(payload)
+        hasSignatureHeader: signature !== undefined,
+        rawBodyLength: this.rawBodyLength(payload)
       });
       return null;
     }
@@ -279,7 +274,11 @@ export class LibredeskAdapter implements ChannelAdapter {
     return parsed.success && parsed.data.inbox?.id !== undefined ? String(parsed.data.inbox.id) : undefined;
   }
 
-  private async resolveConfig(input: { tenantId?: string | undefined; inboxId?: string | undefined }): Promise<LibredeskIntegrationConfig | undefined> {
+  private async resolveConfig(input: {
+    tenantId?: string | undefined;
+    externalTenantId?: string | undefined;
+    inboxId?: string | undefined;
+  }): Promise<LibredeskIntegrationConfig | undefined> {
     if (input.tenantId !== undefined) {
       const staticConfig = this.configsByTenant.get(input.tenantId);
 
@@ -292,13 +291,56 @@ export class LibredeskAdapter implements ChannelAdapter {
       return undefined;
     }
 
-    const dbConfig = await this.tenantConfigStore.getChannelConfig({
-      tenantId: input.tenantId,
-      inboxId: input.inboxId,
-      channel: ChannelType.Libredesk
-    });
+    const dbConfig = await this.getDbConfig(input);
 
     return dbConfig === undefined ? undefined : mapTenantChannelConfig(dbConfig);
+  }
+
+  private async getDbConfig(input: {
+    tenantId?: string | undefined;
+    externalTenantId?: string | undefined;
+    inboxId?: string | undefined;
+  }): Promise<TenantChannelConfig | undefined> {
+    if (this.tenantConfigStore === undefined) {
+      return undefined;
+    }
+
+    if (input.tenantId !== undefined) {
+      const byTenant = await this.tenantConfigStore.getChannelConfig({
+        tenantId: input.tenantId,
+        inboxId: input.inboxId,
+        channel: ChannelType.Libredesk
+      });
+
+      if (byTenant !== undefined) {
+        return byTenant;
+      }
+    }
+
+    if (input.externalTenantId !== undefined) {
+      const byExternalTenant = await this.tenantConfigStore.getChannelConfig({
+        externalTenantId: input.externalTenantId,
+        inboxId: input.inboxId,
+        channel: ChannelType.Libredesk
+      });
+
+      if (byExternalTenant !== undefined) {
+        return byExternalTenant;
+      }
+    }
+
+    if (input.tenantId !== undefined || input.externalTenantId !== undefined) {
+      return undefined;
+    }
+
+    if (input.inboxId !== undefined) {
+      return this.tenantConfigStore.getChannelConfig({
+        inboxId: input.inboxId,
+        channel: ChannelType.Libredesk
+      });
+    }
+
+    return undefined;
   }
 
   private readHeader(request: LibredeskRequest, name: string): string | undefined {
@@ -327,14 +369,6 @@ export class LibredeskAdapter implements ChannelAdapter {
 
   private createSignature(payload: Buffer | string, secret: string): string {
     return createHmac("sha256", secret).update(payload).digest("hex");
-  }
-
-  private rawBodyToString(payload: Buffer | string | undefined): string | undefined {
-    if (payload === undefined) {
-      return undefined;
-    }
-
-    return Buffer.isBuffer(payload) ? payload.toString("utf8") : payload;
   }
 
   private rawBodyLength(payload: Buffer | string | undefined): number {
