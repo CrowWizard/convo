@@ -13,7 +13,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 export function FlowsPage() {
   const { activeTenantId } = useActiveTenant();
   const { data, loading, error, reload } = useAsync(
-    (signal) => adminEndpoints.listFlows(signal).catch(() => []),
+    (signal) => adminEndpoints.listFlows(activeTenantId, signal).catch(() => []),
     [activeTenantId]
   );
 

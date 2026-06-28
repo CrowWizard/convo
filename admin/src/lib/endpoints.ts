@@ -1,7 +1,8 @@
 import { api } from "./api";
 import {
+  authMeSchema, loginInputSchema, okSchema,
   flowCreateInputSchema, flowDetailSchema, flowDefinitionSummarySchema, flowSaveInputSchema,
-  flowRevertInputSchema, flowValidationResultSchema,
+  flowRevertInputSchema, flowValidateInputSchema, flowValidationResultSchema,
   intentRecognizeInputSchema, intentRecognizeResultSchema, intentRoutingSchema,
   toolDefinitionSchema, toolCreateInputSchema, toolTestInputSchema, toolTestResultSchema,
   llmProviderConfigSchema, llmSlotTestInputSchema, knowledgeProviderConfigSchema,
@@ -15,7 +16,7 @@ import {
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
   type TenantSummary, type TenantDetail, type TenantTestResult,
   type ConversationSummary, type ConversationEvent,
-  type HealthStatus, type Overview
+  type HealthStatus, type Overview, type AuthMe, type LoginInput
 } from "./contracts";
 import { z } from "zod";
 
@@ -26,55 +27,68 @@ import { z } from "zod";
 
 const optionalArray = <T>(schema: z.ZodType<T>) => schema;
 
+function withTenant(path: string, tenantId?: string): string {
+  if (!tenantId) return path;
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}tenantId=${encodeURIComponent(tenantId)}`;
+}
+
 export const adminEndpoints = {
+  /* auth */
+  me: (signal?: AbortSignal) => api.get("/auth/me", authMeSchema, signal),
+  login: (input: LoginInput) => api.post("/auth/login", authMeSchema, loginInputSchema.parse(input)),
+  logout: () => api.post("/auth/logout", okSchema),
+
   /* health / overview */
   health: (signal?: AbortSignal) => api.get("/health", healthStatusSchema, signal),
-  overview: (signal?: AbortSignal) => api.get("/overview", overviewSchema, signal),
+  overview: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/overview", tenantId), overviewSchema, signal),
 
   /* flows */
-  listFlows: (signal?: AbortSignal) => api.get("/flows", optionalArray(z.array(flowDefinitionSummarySchema)), signal),
+  listFlows: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/flows", tenantId), optionalArray(z.array(flowDefinitionSummarySchema)), signal),
   getFlow: (id: string, signal?: AbortSignal) => api.get(`/flows/${encodeURIComponent(id)}`, flowDetailSchema, signal),
-  createFlow: (input: z.infer<typeof flowCreateInputSchema>) =>
-    api.post("/flows", flowDetailSchema, input),
+  createFlow: (input: z.infer<typeof flowCreateInputSchema>, tenantId?: string) =>
+    api.post(withTenant("/flows", tenantId), flowDetailSchema, input),
   saveFlow: (id: string, input: z.infer<typeof flowSaveInputSchema>) =>
     api.put(`/flows/${encodeURIComponent(id)}`, flowDetailSchema, input),
-  validateFlow: (id: string) =>
-    api.post(`/flows/${encodeURIComponent(id)}/validate`, flowValidationResultSchema),
+  validateFlow: (id: string, input: z.infer<typeof flowValidateInputSchema>) =>
+    api.post(`/flows/${encodeURIComponent(id)}/validate`, flowValidationResultSchema, input),
   publishFlow: (id: string) =>
     api.post(`/flows/${encodeURIComponent(id)}/publish`, flowDetailSchema),
   revertFlow: (id: string, input: z.infer<typeof flowRevertInputSchema>) =>
     api.post(`/flows/${encodeURIComponent(id)}/revert`, flowDetailSchema, input),
 
   /* intents */
-  getIntentRouting: (signal?: AbortSignal) => api.get("/intents/routing", intentRoutingSchema, signal),
-  putIntentRouting: (input: IntentRouting) => api.put("/intents/routing", intentRoutingSchema, input),
-  recognizeIntent: (input: z.infer<typeof intentRecognizeInputSchema>) =>
-    api.post("/intents/recognize", intentRecognizeResultSchema, input),
+  getIntentRouting: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/intents/routing", tenantId), intentRoutingSchema, signal),
+  putIntentRouting: (input: IntentRouting, tenantId?: string) => api.put(withTenant("/intents/routing", tenantId), intentRoutingSchema, input),
+  recognizeIntent: (input: z.infer<typeof intentRecognizeInputSchema>, tenantId?: string) =>
+    api.post(withTenant("/intents/recognize", tenantId), intentRecognizeResultSchema, input),
 
   /* tools */
-  listTools: (signal?: AbortSignal) => api.get("/tools", optionalArray(z.array(toolDefinitionSchema)), signal),
-  createTool: (input: z.infer<typeof toolCreateInputSchema>) =>
-    api.post("/tools", toolDefinitionSchema, input),
-  testTool: (name: string, input: z.infer<typeof toolTestInputSchema>) =>
-    api.post(`/tools/${encodeURIComponent(name)}/test`, toolTestResultSchema, input),
+  listTools: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/tools", tenantId), optionalArray(z.array(toolDefinitionSchema)), signal),
+  createTool: (input: z.infer<typeof toolCreateInputSchema>, tenantId?: string) =>
+    api.post(withTenant("/tools", tenantId), toolDefinitionSchema, input),
+  testTool: (name: string, input: z.infer<typeof toolTestInputSchema>, tenantId?: string) =>
+    api.post(withTenant(`/tools/${encodeURIComponent(name)}/test`, tenantId), toolTestResultSchema, input),
 
   /* providers */
-  getLlmProvider: (signal?: AbortSignal) => api.get("/providers/llm", llmProviderConfigSchema, signal),
-  putLlmProvider: (input: LlmProviderConfig) => api.put("/providers/llm", llmProviderConfigSchema, input),
-  testLlmSlot: (input: z.infer<typeof llmSlotTestInputSchema>) =>
-    api.post("/providers/llm/test", providerTestResultSchema, input),
-  getKnowledgeProvider: (signal?: AbortSignal) =>
-    api.get("/providers/knowledge", knowledgeProviderConfigSchema, signal),
-  putKnowledgeProvider: (input: KnowledgeProviderConfig) =>
-    api.put("/providers/knowledge", knowledgeProviderConfigSchema, input),
-  testKnowledge: (input: z.infer<typeof knowledgeTestInputSchema>) =>
-    api.post("/providers/knowledge/test", providerTestResultSchema, input),
+  getLlmProvider: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/providers/llm", tenantId), llmProviderConfigSchema, signal),
+  putLlmProvider: (input: LlmProviderConfig, tenantId?: string) => api.put(withTenant("/providers/llm", tenantId), llmProviderConfigSchema, input),
+  testLlmSlot: (input: z.infer<typeof llmSlotTestInputSchema>, tenantId?: string) =>
+    api.post(withTenant("/providers/llm/test", tenantId), providerTestResultSchema, input),
+  getKnowledgeProvider: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/providers/knowledge", tenantId), knowledgeProviderConfigSchema, signal),
+  putKnowledgeProvider: (input: KnowledgeProviderConfig, tenantId?: string) =>
+    api.put(withTenant("/providers/knowledge", tenantId), knowledgeProviderConfigSchema, input),
+  testKnowledge: (input: z.infer<typeof knowledgeTestInputSchema>, tenantId?: string) =>
+    api.post(withTenant("/providers/knowledge/test", tenantId), providerTestResultSchema, input),
 
   /* tenants */
   listTenants: (signal?: AbortSignal) =>
     api.get("/tenants", optionalArray(z.array(tenantSummarySchema)), signal),
   getTenant: (id: string, signal?: AbortSignal) =>
     api.get(`/tenants/${encodeURIComponent(id)}`, tenantDetailSchema, signal),
+  postTenant: (input: z.infer<typeof tenantSaveInputSchema>) =>
+    api.post("/tenants", tenantDetailSchema, input),
   putTenant: (id: string, input: z.infer<typeof tenantSaveInputSchema>) =>
     api.put(`/tenants/${encodeURIComponent(id)}`, tenantDetailSchema, input),
   testTenant: (id: string) =>
@@ -91,6 +105,7 @@ export const adminEndpoints = {
 };
 
 export type {
+  AuthMe,
   FlowDefinitionSummary, FlowDetail, FlowValidationResult,
   IntentRouting, IntentRecognizeResult,
   ToolDefinition, ToolTestResult,

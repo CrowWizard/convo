@@ -28,7 +28,7 @@ export function LlmProviderPage() {
   const { activeTenantId } = useActiveTenant();
   const tenantId = activeTenantId ?? "default";
   const { data, loading, error, reload } = useAsync(() =>
-    adminEndpoints.getLlmProvider().catch(() => defaultConfig(tenantId)),
+    adminEndpoints.getLlmProvider(activeTenantId).catch(() => defaultConfig(tenantId)),
     [tenantId]
   );
   const save = useMutation<LlmProviderConfig>();
@@ -79,7 +79,7 @@ export function LlmProviderPage() {
                 </div>
                 <div className="mt-4 flex items-center gap-2">
                   <Button variant="primary" size="sm" disabled={save.submitting}
-                    onClick={() => { const casted: LlmProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putLlmProvider(casted)); }}>
+                    onClick={() => { const casted: LlmProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putLlmProvider(casted, activeTenantId)); }}>
                     <Save size={14} /> {save.submitting ? "保存中…" : "保存"}
                   </Button>
                   {save.result ? <Badge variant="success">已保存</Badge> : null}
@@ -101,7 +101,7 @@ export function LlmProviderPage() {
                   <Input value={slots} onChange={(e) => setSlots(e.target.value)} placeholder="product_spec,quantity_hint" />
                 </FieldGroup>
                 <Button variant="primary" size="sm" disabled={!text.trim() || test.submitting}
-                  onClick={() => test.submit(() => adminEndpoints.testLlmSlot({ text, slots: slots.split(",").map((s) => s.trim()).filter(Boolean) }))}>
+                  onClick={() => test.submit(() => adminEndpoints.testLlmSlot({ text, slots: slots.split(",").map((s) => s.trim()).filter(Boolean) }, activeTenantId))}>
                   <PlayCircle size={14} /> {test.submitting ? "提取中…" : "试运行"}
                 </Button>
                 <TestResultCard

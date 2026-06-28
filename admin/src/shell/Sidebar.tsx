@@ -2,6 +2,10 @@ import { NavLink } from "react-router-dom";
 import { navGroups } from "./navigation";
 import { TenantSwitch } from "./TenantSwitch";
 import { cn } from "@/lib/cn";
+import { useAuth } from "@/lib/auth";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { LogOut } from "lucide-react";
 
 /*
  * Sidebar — 14rem (w-56 ≈ 14rem) collapsible secondary sidebar.
@@ -9,6 +13,8 @@ import { cn } from "@/lib/cn";
  * labels; IconRail tooltips cover discoverability (DESIGN.md §5 Navigation).
  */
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
+  const { account, logout } = useAuth();
+
   return (
     <aside
       aria-label="次级导航"
@@ -51,6 +57,22 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
           </div>
         ))}
       </nav>
+      {account ? (
+        <div className="border-t border-border px-3 py-3">
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-background p-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-foreground">{account.displayName || account.email}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{account.email}</p>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <Badge variant="outline">{account.role === "platform_admin" ? "平台" : "租户"}</Badge>
+              <Button variant="ghost" size="sm" onClick={() => void logout()}>
+                <LogOut size={13} /> 登出
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

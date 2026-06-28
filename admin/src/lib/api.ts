@@ -2,14 +2,12 @@ import type { ZodType } from "zod";
 
 /*
  * Admin API client — single fetch wrapper.
- * - prefix `/api/admin` per PLAN.md §4.
- * - `x-admin-token` injected from local storage on every request.
- * - typed via zod schemas: responses are validated, mismatches throw AdminApiError.
- * - sensitive fields never logged.
+ * Cookie 会话由后端 httpOnly Set-Cookie 管理；前端只负责携带 credentials。
  */
 
 const API_PREFIX = "/api/admin";
 const TOKEN_STORAGE_KEY = "convo-admin:admin-token";
+export const ADMIN_UNAUTHORIZED_EVENT = "convo-admin:unauthorized";
 
 export class AdminApiError extends Error {
   public constructor(
@@ -45,12 +43,9 @@ type RequestOptions = {
 
 async function request<T>(path: string, schema: ZodType<T>, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, signal } = options;
-  const token = adminTokenStore.get();
-
   const headers: Record<string, string> = {
     Accept: "application/json"
   };
-  if (token) headers["x-admin-token"] = token;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   let response: Response;
@@ -59,6 +54,7 @@ async function request<T>(path: string, schema: ZodType<T>, options: RequestOpti
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: "include",
       signal
     });
   } catch (cause) {
@@ -67,7 +63,10 @@ async function request<T>(path: string, schema: ZodType<T>, options: RequestOpti
   }
 
   if (response.status === 401) {
-    throw new AdminApiError("Admin token 无效或已过期", 401, null);
+    if (typeof window !== "undefined" && path !== "/auth/me" && path !== "/auth/login") {
+      window.dispatchEvent(new CustomEvent(ADMIN_UNAUTHORIZED_EVENT));
+    }
+    throw new AdminApiError("登录已过期，请重新登录", 401, null);
   }
 
   let json: unknown = null;

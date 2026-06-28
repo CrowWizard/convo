@@ -21,13 +21,15 @@
     "products:seed": "tsx etc/seed-products.ts",
     "products:scrape": "tsx etc/scrape-products.ts",
     "products:scrape:apply": "tsx etc/scrape-products.ts --apply",
-    "products:scrape:typecheck": "tsc --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022,DOM --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --esModuleInterop --skipLibCheck etc/scrape-products.ts"
+    "products:scrape:typecheck": "tsc --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022,DOM --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --esModuleInterop --skipLibCheck etc/scrape-products.ts",
+    "admin:seed": "tsx etc/admin-seed.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.85",
     "@ai-sdk/google": "^3.0.83",
     "@ai-sdk/openai": "^3.0.72",
     "ai": "^6.0.207",
+    "bcryptjs": "^3.0.3",
     "bullmq": "^5.79.1",
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.38.4",

@@ -1,4 +1,5 @@
 import { useAsync } from "@/lib/use-async";
+import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type Overview, type HealthStatus } from "@/lib/endpoints";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { AsyncBoundary, EmptyState } from "@/components/state-view";
@@ -8,7 +9,11 @@ import { Button } from "@/components/ui/button";
 import { RefreshCw } from "lucide-react";
 
 export function OverviewPage() {
-  const { data, loading, error, reload } = useAsync((signal) => adminEndpoints.overview(signal));
+  const { activeTenantId } = useActiveTenant();
+  const { data, loading, error, reload } = useAsync(
+    (signal) => adminEndpoints.overview(activeTenantId, signal),
+    [activeTenantId]
+  );
 
   return (
     <>

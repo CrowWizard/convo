@@ -1,9 +1,7 @@
 import { Building2, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { useAsync } from "@/lib/use-async";
+import { useAuth } from "@/lib/auth";
 import { useActiveTenant } from "@/lib/use-tenant";
-import { adminEndpoints } from "@/lib/endpoints";
-import { LoadingState } from "@/components/state-view";
 
 /*
  * TenantSwitch — data-context switcher at the top of the sidebar.
@@ -12,11 +10,9 @@ import { LoadingState } from "@/components/state-view";
  * localStorage via useActiveTenant.
  */
 export function TenantSwitch() {
+  const { account, tenants } = useAuth();
   const { activeTenantId, setActiveTenantId } = useActiveTenant();
-  const { data: tenants, loading } = useAsync(
-    (signal) => adminEndpoints.listTenants(signal).catch(() => []),
-    []
-  );
+  const locked = account?.role === "tenant_admin";
 
   return (
     <label className="flex flex-col gap-1">
@@ -27,21 +23,21 @@ export function TenantSwitch() {
           aria-label="切换租户上下文"
           value={activeTenantId ?? ""}
           onChange={(e) => setActiveTenantId(e.target.value || undefined)}
-          disabled={loading || !tenants?.length}
+          disabled={locked || tenants.length === 0}
           className={cn(
             "h-8 w-full appearance-none rounded-md border border-input bg-transparent pl-8 pr-7 py-1 text-xs shadow-sm",
             "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             "disabled:opacity-50"
           )}
         >
-          <option value="">全局 / 默认</option>
-          {tenants?.map((t) => (
+          {locked ? null : <option value="">全局 / 默认</option>}
+          {tenants.map((t) => (
             <option key={t.id} value={t.id}>{t.name}</option>
           ))}
         </select>
         <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
       </div>
-      {loading ? <LoadingState label="" className="py-1" /> : null}
+      <span className="text-[11px] text-muted-foreground">{locked ? "租户管理员固定自身租户" : "仅切换数据范围"}</span>
     </label>
   );
 }

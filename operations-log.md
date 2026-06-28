@@ -84,3 +84,6 @@
 | 2026-06-23 20:38 CST | 统一商品清洗环境变量命名 | 已将通用抓取脚本的 AI 清洗环境变量从 `GOODCHIP_CLEANER_*` 改为 `PRODUCT_CLEANER_*`，同步更新 `.env.example` 和脚本提示文案。 |
 | 2026-06-27 18:56 CST | 补齐多租户运行时计划缺口 | 已将租户默认客服 `persona_prompt` 传入 AI 客服兜底、将规则 intent fallback 限制在租户 published intents 内、支持 Libredesk `external_tenant_id` 查找、收敛 webhook/adapter 敏感日志、并在产品下单/测试额度工具中按当前 tenant 校验 `product_id`。 |
 | 2026-06-27 18:57 CST | 验证多租户补齐变更 | `pnpm build` 通过；`pnpm test:run` 通过，14 个测试文件、92 个测试全部通过。 |
+| 2026-06-27 19:54 CST | 实施 Admin API 与后台账号会话 | 已新增 `admin_accounts`、`admin_sessions`、`tenant_provider_configs`、`tenant_tool_definitions` 表 schema 和 `db:init` SQL；新增 `/api/admin` Cookie 会话、账号、租户、概览、Flow、Intent、Tool、Provider、Conversation 端点；新增 `admin:seed` 初始化平台管理员命令。 |
+| 2026-06-27 19:54 CST | 改造 admin 前端登录态与租户上下文 | 已将前端从 `x-admin-token` 主流程切到 `credentials: "include"`；新增 `/login`、`AuthProvider`、受保护路由、共享 `TenantProvider`、侧栏账号区与登出；修正 Flow validate body、Tenant POST、Provider 敏感字段和各页面 tenantId 透传。 |
+| 2026-06-27 19:55 CST | 验证 Admin API 实施 | `pnpm --filter convo-admin build` 通过；`pnpm run build` 通过；`pnpm run test:run` 通过，15 个测试文件、94 个测试全部通过，并新增 Admin API 未登录/Content-Type 边界测试。 |

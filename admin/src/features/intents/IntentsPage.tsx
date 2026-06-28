@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAsync, useMutation } from "@/lib/use-async";
+import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type IntentRouting } from "@/lib/endpoints";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { AsyncBoundary, LoadingState } from "@/components/state-view";
@@ -15,7 +16,11 @@ import { Plus, Route, Save, Trash2, PlayCircle } from "lucide-react";
 import type { IntentRecognizeResult } from "@/lib/contracts";
 
 export function IntentsPage() {
-  const { data, loading, error, reload } = useAsync(() => adminEndpoints.getIntentRouting());
+  const { activeTenantId } = useActiveTenant();
+  const { data, loading, error, reload } = useAsync(
+    (signal) => adminEndpoints.getIntentRouting(activeTenantId, signal),
+    [activeTenantId]
+  );
   const [routing, setRouting] = useState<IntentRouting | undefined>(undefined);
   const save = useMutation<IntentRouting>();
   const recognize = useMutation<IntentRecognizeResult>();
@@ -55,6 +60,7 @@ export function IntentsPage() {
 
             <RecognizeTestCard
               recognize={recognize}
+              tenantId={activeTenantId}
               defaultAdapter={r.defaultAdapter}
             />
 
@@ -65,7 +71,7 @@ export function IntentsPage() {
                 disabled={!routing || save.submitting}
                 onClick={async () => {
                   if (!routing) return;
-                  await save.submit(() => adminEndpoints.putIntentRouting(routing));
+                  await save.submit(() => adminEndpoints.putIntentRouting(routing, activeTenantId));
                 }}
               >
                 <Save size={14} /> {save.submitting ? "保存中…" : "保存路由"}
@@ -182,8 +188,8 @@ function IntentoConfigCard({
 }
 
 function RecognizeTestCard({
-  recognize, defaultAdapter
-}: { recognize: ReturnType<typeof useMutation<IntentRecognizeResult>>; defaultAdapter: IntentRouting["defaultAdapter"] }) {
+  recognize, defaultAdapter, tenantId
+}: { recognize: ReturnType<typeof useMutation<IntentRecognizeResult>>; defaultAdapter: IntentRouting["defaultAdapter"]; tenantId?: string }) {
   const [text, setText] = useState("");
   const [adapter, setAdapter] = useState(defaultAdapter);
 
@@ -202,7 +208,7 @@ function RecognizeTestCard({
           </Select>
           <Button
             variant="primary" size="sm" disabled={!text.trim() || recognize.submitting}
-            onClick={() => recognize.submit(() => adminEndpoints.recognizeIntent({ text, adapter }))}
+            onClick={() => recognize.submit(() => adminEndpoints.recognizeIntent({ text, adapter }, tenantId))}
           >
             <PlayCircle size={14} /> {recognize.submitting ? "识别中…" : "试运行"}
           </Button>

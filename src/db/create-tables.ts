@@ -131,6 +131,54 @@ async function createTables() {
         PRIMARY KEY (tenant_id, id)
       );
 
+      CREATE TABLE IF NOT EXISTS admin_accounts (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        email TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('platform_admin', 'tenant_admin')),
+        tenant_id TEXT REFERENCES tenants(id),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+        display_name TEXT NOT NULL DEFAULT '',
+        last_login_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CONSTRAINT admin_accounts_role_tenant_check CHECK (
+          (role = 'platform_admin' AND tenant_id IS NULL)
+          OR (role = 'tenant_admin' AND tenant_id IS NOT NULL)
+        )
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_sessions (
+        id TEXT PRIMARY KEY,
+        account_id UUID NOT NULL REFERENCES admin_accounts(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        user_agent TEXT,
+        ip_hash TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS tenant_provider_configs (
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        kind TEXT NOT NULL CHECK (kind IN ('llm', 'knowledge', 'intent')),
+        config JSONB NOT NULL DEFAULT '{}',
+        secret_ref TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (tenant_id, kind)
+      );
+
+      CREATE TABLE IF NOT EXISTS tenant_tool_definitions (
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        input_schema JSONB NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (tenant_id, name)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_tenant_flow_versions_published ON tenant_flow_versions(tenant_id, status, flow_name, version);
       CREATE INDEX IF NOT EXISTS idx_tenant_intent_versions_published ON tenant_intent_versions(tenant_id, status, version);
       CREATE INDEX IF NOT EXISTS idx_tenant_channel_configs_inbox ON tenant_channel_configs(channel, inbox_id, status);
@@ -140,6 +188,9 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_flow_results_flow_name ON flow_results(flow_name);
       CREATE INDEX IF NOT EXISTS idx_flow_results_conversation_id ON flow_results(conversation_id);
       CREATE INDEX IF NOT EXISTS idx_products_tenant_status_category ON products(tenant_id, status, category, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_admin_sessions_account_expires ON admin_sessions(account_id, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_conversations_tenant_updated ON conversations(tenant_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_events_tenant_created ON conversation_events(tenant_id, created_at);
     `);
 
     console.log("数据表创建成功");

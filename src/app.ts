@@ -1,13 +1,19 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { registerAdminRoutes } from "./admin/http/admin-routes.js";
 import { registerChannelWebhookController } from "./api/channel-webhook.controller.js";
 import { registerChatController } from "./api/chat.controller.js";
 import type { ChannelRegistry } from "./channels/registry.js";
+import type { AppDatabase } from "./db/drizzle.js";
 import type { IncomingMessageQueue } from "./queue/message-queue.js";
 import type { RuntimeService } from "./runtime/runtime.service.js";
 
 type CreateAppOptions = {
   channels?: ChannelRegistry;
   queue?: IncomingMessageQueue;
+  admin?: {
+    db: AppDatabase;
+    redisUrl: string;
+  };
 };
 
 export async function createApp(runtime: RuntimeService, options: CreateAppOptions = {}): Promise<FastifyInstance> {
@@ -17,6 +23,10 @@ export async function createApp(runtime: RuntimeService, options: CreateAppOptio
 
   app.get("/health", async () => ({ status: "ok" }));
   await registerChatController(app, runtime);
+
+  if (options.admin !== undefined) {
+    await registerAdminRoutes(app, options.admin);
+  }
 
   if (options.channels !== undefined && options.queue !== undefined) {
     await registerChannelWebhookController(app, options.channels, options.queue);

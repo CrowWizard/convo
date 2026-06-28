@@ -27,7 +27,7 @@ const outboundProcessor = new OutboundMessageProcessor(channels);
 const worker = new BullMqChannelMessageWorker(env.REDIS_URL, processor);
 const outboundWorker = new BullMqOutboundMessageWorker(env.REDIS_URL, outboundProcessor);
 
-const app = await createApp(runtime, { channels, queue });
+const app = await createApp(runtime, { channels, queue, admin: { db: channelDb.db, redisUrl: env.REDIS_URL } });
 
 let shuttingDown = false;
 

@@ -26,7 +26,7 @@ export function KnowledgeProviderPage() {
   const { activeTenantId } = useActiveTenant();
   const tenantId = activeTenantId ?? "default";
   const { data, loading, error, reload } = useAsync(() =>
-    adminEndpoints.getKnowledgeProvider().catch(() => defaultConfig(tenantId)),
+    adminEndpoints.getKnowledgeProvider(activeTenantId).catch(() => defaultConfig(tenantId)),
     [tenantId]
   );
   const save = useMutation<KnowledgeProviderConfig>();
@@ -72,7 +72,7 @@ export function KnowledgeProviderPage() {
                 </div>
                 <div className="mt-4 flex items-center gap-2">
                   <Button variant="primary" size="sm" disabled={save.submitting}
-                    onClick={() => { const casted: KnowledgeProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putKnowledgeProvider(casted)); }}>
+                    onClick={() => { const casted: KnowledgeProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putKnowledgeProvider(casted, activeTenantId)); }}>
                     <Save size={14} /> {save.submitting ? "保存中…" : "保存"}
                   </Button>
                   {save.result ? <Badge variant="success">已保存</Badge> : null}
@@ -91,7 +91,7 @@ export function KnowledgeProviderPage() {
                   <Textarea rows={3} className="resize-y" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入检索问题" />
                 </FieldGroup>
                 <Button variant="primary" size="sm" disabled={!query.trim() || test.submitting}
-                  onClick={() => test.submit(() => adminEndpoints.testKnowledge({ query }))}>
+                  onClick={() => test.submit(() => adminEndpoints.testKnowledge({ query }, activeTenantId))}>
                   <PlayCircle size={14} /> {test.submitting ? "检索中…" : "试运行"}
                 </Button>
                 <TestResultCard

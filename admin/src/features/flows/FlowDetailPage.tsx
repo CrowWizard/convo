@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAsync, useMutation } from "@/lib/use-async";
+import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type FlowDetail, type FlowValidationResult } from "@/lib/endpoints";
 import { PageHeader } from "@/components/page";
 import { AsyncBoundary, EmptyState, ErrorState, LoadingState } from "@/components/state-view";
@@ -23,6 +24,7 @@ export function FlowDetailPage() {
 }
 
 function CreateFlowView({ onCreated }: { onCreated: (id: string) => void }) {
+  const { activeTenantId } = useActiveTenant();
   const [name, setName] = useState("");
   const [yaml, setYaml] = useState(defaultFlowYaml(name || "new_flow"));
   const create = useMutation<FlowDetail>();
@@ -51,17 +53,18 @@ function CreateFlowView({ onCreated }: { onCreated: (id: string) => void }) {
             <CodeEditor value={yaml} onChange={setYaml} />
           </CardContent>
         </Card>
-        <CreateSidePanel name={name} yaml={yaml} create={create} onCreated={onCreated} />
+        <CreateSidePanel name={name} yaml={yaml} tenantId={activeTenantId} create={create} onCreated={onCreated} />
       </div>
     </>
   );
 }
 
 function CreateSidePanel({
-  name, yaml, create, onCreated
+  name, yaml, tenantId, create, onCreated
 }: {
   name: string;
   yaml: string;
+  tenantId?: string;
   create: ReturnType<typeof useMutation<FlowDetail>>;
   onCreated: (id: string) => void;
 }) {
@@ -80,7 +83,7 @@ function CreateSidePanel({
           disabled={!valid || create.submitting}
           onClick={async () => {
             const res = await create.submit(() =>
-              adminEndpoints.createFlow({ name: name.trim(), yaml })
+              adminEndpoints.createFlow({ name: name.trim(), yaml }, tenantId)
             );
             if (res) onCreated(res.id);
           }}
@@ -149,7 +152,7 @@ function FlowEditorView({ id }: { id: string }) {
               <CardContent className="flex flex-col gap-3">
                 <CodeEditor value={yaml} onChange={(v) => { setYaml(v); setDirty(true); }} errorLines={errorLines} />
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={() => validate.submit(() => adminEndpoints.validateFlow(flow.id))}
+                  <Button variant="outline" size="sm" onClick={() => validate.submit(() => adminEndpoints.validateFlow(flow.id, { yaml }))}
                     disabled={validate.submitting}>
                     <PlayCircle size={14} /> 校验
                   </Button>

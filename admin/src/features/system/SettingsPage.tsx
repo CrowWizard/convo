@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react";
-import { adminTokenStore } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SecretField } from "@/components/secret-field";
-import { Check, KeyRound } from "lucide-react";
+import { KeyRound, LogOut } from "lucide-react";
 
 /*
  * Settings — minimal 系统页 per PLAN.md §3/§7.
@@ -14,34 +13,27 @@ import { Check, KeyRound } from "lucide-react";
  * fixed neutral (not editable). Admin token persists to localStorage via store.
  */
 export function SettingsPage() {
-  const [token, setToken] = useState("");
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    setToken(adminTokenStore.get() ?? "");
-  }, []);
+  const { account, tenants, logout } = useAuth();
 
   return (
     <>
-      <PageHeader title="系统设置" description="连接信息与管理员凭证。主题为固定中性色，不可修改。" />
+      <PageHeader title="系统设置" description="账号会话与连接信息。主题为固定中性色，不可修改。" />
       <div className="mt-5 grid grid-cols-1 gap-5 max-w-2xl">
         <Card>
           <CardHeader>
-            <CardTitle><KeyRound size={14} className="mr-1 inline" /> Admin Token</CardTitle>
-            <CardDescription>静态 admin token，写入 `x-admin-token` 请求头；仅保存在浏览器本地，请勿与公开链接共享。</CardDescription>
+            <CardTitle><KeyRound size={14} className="mr-1 inline" /> 当前账号</CardTitle>
+            <CardDescription>后台通过 httpOnly Cookie 保存会话，前端不存储 token。</CardDescription>
           </CardHeader>
-          <CardContent>
-            <FieldGroup label="Token" helper="保存后所有请求都会自动注入该 token">
-              <SecretField value={token} placeholder="未配置" onChange={(e) => { setToken(e.target.value); setSaved(false); }} />
-            </FieldGroup>
-            <div className="mt-4 flex items-center gap-2">
-              <Button variant="primary" size="sm" onClick={() => { adminTokenStore.set(token); setSaved(true); }}>
-                保存 Token
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => { adminTokenStore.clear(); setToken(""); setSaved(false); }}>
-                清除
-              </Button>
-              {saved ? <Badge variant="success"><Check size={12} className="mr-1" /> 已保存</Badge> : null}
+          <CardContent className="flex flex-col gap-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <FieldGroup label="Email"><Input value={account?.email ?? ""} readOnly /></FieldGroup>
+              <FieldGroup label="Display Name"><Input value={account?.displayName || "未设置"} readOnly /></FieldGroup>
+              <FieldGroup label="Role"><Badge variant="outline">{account?.role === "platform_admin" ? "平台管理员" : "租户管理员"}</Badge></FieldGroup>
+              <FieldGroup label="可访问租户"><span className="text-sm tabular-nums">{tenants.length}</span></FieldGroup>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => void logout()}><LogOut size={14} /> 登出</Button>
+              {account?.role === "platform_admin" ? <Badge variant="secondary">可管理后台账号</Badge> : <Badge variant="outline">仅自身租户</Badge>}
             </div>
           </CardContent>
         </Card>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAsync, useMutation } from "@/lib/use-async";
+import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type ToolDefinition } from "@/lib/endpoints";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { AsyncBoundary, EmptyState, TableSkeleton } from "@/components/state-view";
@@ -17,7 +18,11 @@ import { Wrench, Plus, PlayCircle, Pencil } from "lucide-react";
 import type { ToolTestResult } from "@/lib/contracts";
 
 export function ToolsPage() {
-  const { data, loading, error, reload } = useAsync(() => adminEndpoints.listTools().catch(() => []));
+  const { activeTenantId } = useActiveTenant();
+  const { data, loading, error, reload } = useAsync(
+    () => adminEndpoints.listTools(activeTenantId).catch(() => []),
+    [activeTenantId]
+  );
   const [createOpen, setCreateOpen] = useState(false);
 
   return (
@@ -57,17 +62,17 @@ export function ToolsPage() {
               </TableContainer>
             </Card>
 
-            {rows.length > 0 ? <ToolTestRunner tool={rows[0]} /> : null}
+            {rows.length > 0 ? <ToolTestRunner tool={rows[0]} tenantId={activeTenantId} /> : null}
           </div>
         )}
       </AsyncBoundary>
 
-      <CreateToolDialog open={createOpen} onClose={() => { setCreateOpen(false); reload(); }} />
+      <CreateToolDialog tenantId={activeTenantId} open={createOpen} onClose={() => { setCreateOpen(false); reload(); }} />
     </>
   );
 }
 
-function ToolTestRunner({ tool }: { tool: ToolDefinition }) {
+function ToolTestRunner({ tool, tenantId }: { tool: ToolDefinition; tenantId?: string }) {
   const [name, setName] = useState(tool.name);
   const [inputJson, setInputJson] = useState("{}");
   const test = useMutation<ToolTestResult>();
@@ -97,7 +102,7 @@ function ToolTestRunner({ tool }: { tool: ToolDefinition }) {
         <div className="flex items-center gap-2">
           <Button variant="primary" size="sm"
             disabled={!!parseError || !name.trim() || test.submitting}
-            onClick={() => test.submit(() => adminEndpoints.testTool(name, { input: parsed }))}>
+            onClick={() => test.submit(() => adminEndpoints.testTool(name, { input: parsed }, tenantId))}>
             <PlayCircle size={14} /> {test.submitting ? "运行中…" : "试运行"}
           </Button>
         </div>
@@ -114,7 +119,7 @@ function ToolTestRunner({ tool }: { tool: ToolDefinition }) {
   );
 }
 
-function CreateToolDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function CreateToolDialog({ open, onClose, tenantId }: { open: boolean; onClose: () => void; tenantId?: string }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [schemaJson, setSchemaJson] = useState('{\n  "type": "object",\n  "properties": {}\n}');
@@ -138,7 +143,7 @@ function CreateToolDialog({ open, onClose }: { open: boolean; onClose: () => voi
             disabled={!name.trim() || !!schemaError || create.submitting}
             onClick={async () => {
               const res = await create.submit(() =>
-                adminEndpoints.createTool({ name: name.trim(), description, inputSchema: schema })
+                adminEndpoints.createTool({ name: name.trim(), description, inputSchema: schema }, tenantId)
               );
               if (res) onClose();
             }}

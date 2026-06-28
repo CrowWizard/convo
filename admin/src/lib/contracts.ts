@@ -36,6 +36,41 @@ export const overviewSchema = z.object({
 export type HealthStatus = z.infer<typeof healthStatusSchema>;
 export type Overview = z.infer<typeof overviewSchema>;
 
+/* ----------------------------------- auth ----------------------------------- */
+
+export const adminAccountMeSchema = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  displayName: z.string(),
+  role: z.enum(["platform_admin", "tenant_admin"]),
+  tenantId: z.string().nullable(),
+  status: z.enum(["active", "disabled"])
+});
+
+export const loginInputSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1)
+});
+
+export const authMeSchema = z.object({
+  account: adminAccountMeSchema,
+  tenants: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    slug: z.string(),
+    status: z.enum(["active", "paused", "disabled"]),
+    flowsBound: z.number(),
+    createdAt: z.string()
+  })),
+  defaultTenantId: z.string().nullable()
+});
+
+export const okSchema = z.object({ ok: z.boolean() });
+
+export type AdminAccountMe = z.infer<typeof adminAccountMeSchema>;
+export type LoginInput = z.infer<typeof loginInputSchema>;
+export type AuthMe = z.infer<typeof authMeSchema>;
+
 /* ---------------------------------- flows ----------------------------------- */
 
 export const flowStateDefinitionSchema = z.object({
@@ -86,6 +121,7 @@ export const flowDetailSchema = z.object({
 
 export const flowCreateInputSchema = z.object({ name: z.string().min(1), yaml: z.string().min(1) });
 export const flowSaveInputSchema = z.object({ yaml: z.string().min(1) });
+export const flowValidateInputSchema = z.object({ yaml: z.string().min(1) });
 export const flowRevertInputSchema = z.object({ version: z.number().int().positive() });
 
 export const flowValidationResultSchema = z.object({
@@ -109,7 +145,7 @@ export const intentRuleSchema = z.object({
   id: z.string(),
   intent: z.string().min(1),
   adapter: z.enum(["rule", "intento"]),
-  examples: z.array(z.string()).default([]),
+  examples: z.array(z.string()),
   replyHint: z.string().optional()
 });
 
@@ -120,7 +156,9 @@ export const intentRoutingSchema = z.object({
     model: z.string(),
     baseURL: z.string().optional(),
     apiKey: z.string().optional(),
-    projectDescription: z.string().default(""),
+    hasApiKey: z.boolean().optional(),
+    clearApiKey: z.boolean().optional(),
+    projectDescription: z.string(),
     temperature: z.number().optional(),
     maxAttempts: z.number().optional(),
     queryExpansion: z.boolean().optional()
@@ -152,7 +190,7 @@ export const toolDefinitionSchema = z.object({
   id: z.string(),
   tenantId: z.string(),
   name: z.string().min(1),
-  description: z.string().default(""),
+  description: z.string(),
   builtIn: z.boolean(),
   inputSchema: z.record(z.unknown()),
   createdAt: z.string()
@@ -183,18 +221,22 @@ export const llmProviderConfigSchema = z.object({
   endpoint: z.string().min(1),
   model: z.string().min(1),
   apiKey: z.string().optional(),
+  hasApiKey: z.boolean().optional(),
+  clearApiKey: z.boolean().optional(),
   timeoutMs: z.number().int().positive(),
   temperature: z.number().optional(),
-  extra: z.record(z.unknown()).default({})
+  extra: z.record(z.unknown())
 });
 
 export const knowledgeProviderConfigSchema = z.object({
   tenantId: z.string(),
   endpoint: z.string().min(1),
   apiKey: z.string().optional(),
-  topK: z.number().int().positive().default(3),
+  hasApiKey: z.boolean().optional(),
+  clearApiKey: z.boolean().optional(),
+  topK: z.number().int().positive(),
   timeoutMs: z.number().int().positive(),
-  extra: z.record(z.unknown()).default({})
+  extra: z.record(z.unknown())
 });
 
 export const llmSlotTestInputSchema = z.object({ text: z.string().min(1), slots: z.array(z.string()) });

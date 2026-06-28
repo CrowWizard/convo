@@ -37,7 +37,7 @@ function CreateTenantView({ onCreated }: { onCreated: (id: string) => void }) {
           {create.error ? <p className="text-destructive text-xs">{create.error.message}</p> : null}
           <Button variant="primary" size="sm" disabled={!name || !slug || create.submitting}
             onClick={async () => {
-              const res = await create.submit(() => adminEndpoints.putTenant(slug, {
+              const res = await create.submit(() => adminEndpoints.postTenant({
                 name, slug, status: "active", envJson: {}, flowOverrides: [], adapterBinding: null, llmProviderId: null, knowledgeProviderId: null
               }));
               if (res) onCreated(res.id);
