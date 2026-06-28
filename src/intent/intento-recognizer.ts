@@ -63,7 +63,6 @@ async function callOpenAI(
   const body = {
     model: config.model,
     messages: [{ role: 'user', content: prompt }],
-    temperature: config.temperature ?? 0.1,
   };
 
   console.log('[Intento] 请求:', url, 'model:', config.model);

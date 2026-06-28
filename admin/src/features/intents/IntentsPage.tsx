@@ -2,15 +2,13 @@ import { useEffect, useState } from "react";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type IntentRouting } from "@/lib/endpoints";
-import { PageHeader, FieldGroup } from "@/components/page";
+import { PageHeader } from "@/components/page";
 import { AsyncBoundary, LoadingState } from "@/components/state-view";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Switch } from "@/components/ui/misc";
-import { SecretField } from "@/components/secret-field";
 import { TestResultCard } from "@/components/test-result";
 import { Plus, Route, Save, Trash2, PlayCircle } from "lucide-react";
 import type { IntentRecognizeResult } from "@/lib/contracts";
@@ -31,7 +29,7 @@ export function IntentsPage() {
 
   return (
     <>
-      <PageHeader title="Intents" description="意图路由表与 Adapter 配置；保存前可试运行意图识别。" actions={
+      <PageHeader title="Intents" description="系统级意图路由表。Intento HTTP 连接由后端统一配置，业务上下文由租户维护。" actions={
         <Button variant="outline" size="sm" onClick={reload}>刷新</Button>
       } />
       <AsyncBoundary loading={loading} error={error} data={routing} onRetry={reload}>
@@ -55,8 +53,6 @@ export function IntentsPage() {
             </Card>
 
             <IntentRulesCard routing={r} onRules={(rules) => setRouting({ ...r, rules })} />
-
-            <IntentoConfigCard routing={r} onChange={(intento) => setRouting({ ...r, intento })} />
 
             <RecognizeTestCard
               recognize={recognize}
@@ -139,49 +135,6 @@ function IntentRulesCard({
         >
           <Plus size={14} /> 新增规则
         </Button>
-      </CardContent>
-    </Card>
-  );
-}
-
-function IntentoConfigCard({
-  routing, onChange
-}: { routing: IntentRouting; onChange: (next: IntentRouting["intento"]) => void }) {
-  const i = routing.intento;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Intento HTTP Adapter</CardTitle>
-        <CardDescription>LLM 意图识别端点配置；敏感项不回显明文</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <FieldGroup label="Model" htmlFor="intento-model">
-            <Input id="intento-model" value={i.model} onChange={(e) => onChange({ ...i, model: e.target.value })} placeholder="gpt-4o-mini" />
-          </FieldGroup>
-          <FieldGroup label="Base URL" htmlFor="intento-base">
-            <Input id="intento-base" value={i.baseURL ?? ""} onChange={(e) => onChange({ ...i, baseURL: e.target.value })} placeholder="https://api.example.com/v1" />
-          </FieldGroup>
-          <FieldGroup label="API Key" helper="保存前不会回显真实值">
-            <SecretField value={i.apiKey ?? ""} placeholder="未配置" onChange={(e) => onChange({ ...i, apiKey: e.target.value })} />
-          </FieldGroup>
-          <FieldGroup label="Temperature">
-            <Input type="number" step="0.1" value={i.temperature ?? 0} onChange={(e) => onChange({ ...i, temperature: Number(e.target.value) })} />
-          </FieldGroup>
-          <FieldGroup label="Max Attempts">
-            <Input type="number" value={i.maxAttempts ?? 1} onChange={(e) => onChange({ ...i, maxAttempts: Number(e.target.value) })} />
-          </FieldGroup>
-          <FieldGroup label="Query Expansion">
-            <div className="flex h-9 items-center">
-              <Switch checked={i.queryExpansion ?? false} onChange={(v) => onChange({ ...i, queryExpansion: v })} label="query expansion" />
-            </div>
-          </FieldGroup>
-          <div className="md:col-span-2">
-            <FieldGroup label="Project Description">
-              <Textarea value={i.projectDescription} onChange={(e) => onChange({ ...i, projectDescription: e.target.value })} rows={4} className="resize-y" />
-            </FieldGroup>
-          </div>
-        </div>
       </CardContent>
     </Card>
   );

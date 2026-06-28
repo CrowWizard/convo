@@ -17,11 +17,6 @@
     "db:create": "tsx src/db/create-database.ts",
     "db:init": "tsx src/db/create-tables.ts",
     "db:setup": "pnpm db:create && pnpm db:init",
-    "tenant:publish": "tsx etc/publish-tenant-config.ts",
-    "products:seed": "tsx etc/seed-products.ts",
-    "products:scrape": "tsx etc/scrape-products.ts",
-    "products:scrape:apply": "tsx etc/scrape-products.ts --apply",
-    "products:scrape:typecheck": "tsc --noEmit --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022,DOM --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --esModuleInterop --skipLibCheck etc/scrape-products.ts",
     "admin:seed": "tsx etc/admin-seed.ts"
   },
   "dependencies": {

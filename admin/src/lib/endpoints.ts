@@ -1,6 +1,7 @@
 import { api } from "./api";
 import {
   authMeSchema, loginInputSchema, okSchema,
+  adminAccountCreateInputSchema, adminAccountResetPasswordInputSchema, adminAccountSchema,
   flowCreateInputSchema, flowDetailSchema, flowDefinitionSummarySchema, flowSaveInputSchema,
   flowRevertInputSchema, flowValidateInputSchema, flowValidationResultSchema,
   intentRecognizeInputSchema, intentRecognizeResultSchema, intentRoutingSchema,
@@ -8,15 +9,22 @@ import {
   llmProviderConfigSchema, llmSlotTestInputSchema, knowledgeProviderConfigSchema,
   knowledgeTestInputSchema, providerTestResultSchema,
   tenantDetailSchema, tenantSaveInputSchema, tenantSummarySchema, tenantTestResultSchema,
+  tenantBusinessContextInputSchema, tenantBusinessContextSchema,
   conversationEventSchema, conversationSummarySchema,
+  productApplyResultSchema, productImportCapabilitySchema, productImportJobSchema,
+  productImportPreviewItemSchema, productImportSourceInputSchema, productImportSourceSchema,
+  productSchema, productUpdateInputSchema,
+  channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
   type IntentRouting, type IntentRecognizeResult,
   type ToolDefinition, type ToolTestResult,
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
-  type TenantSummary, type TenantDetail, type TenantTestResult,
+  type TenantSummary, type TenantDetail, type TenantTestResult, type TenantBusinessContextInput,
   type ConversationSummary, type ConversationEvent,
-  type HealthStatus, type Overview, type AuthMe, type LoginInput
+  type Product, type ProductImportJob, type ProductImportSourceInput, type ProductUpdateInput,
+  type ChannelConfig, type ChannelSaveInput,
+  type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput
 } from "./contracts";
 import { z } from "zod";
 
@@ -38,6 +46,14 @@ export const adminEndpoints = {
   me: (signal?: AbortSignal) => api.get("/auth/me", authMeSchema, signal),
   login: (input: LoginInput) => api.post("/auth/login", authMeSchema, loginInputSchema.parse(input)),
   logout: () => api.post("/auth/logout", okSchema),
+
+  /* accounts */
+  listAccounts: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/accounts", tenantId), optionalArray(z.array(adminAccountSchema)), signal),
+  createAccount: (input: AdminAccountCreateInput) =>
+    api.post("/accounts", adminAccountSchema, adminAccountCreateInputSchema.parse(input)),
+  resetAccountPassword: (id: string, password: string) =>
+    api.post(`/accounts/${encodeURIComponent(id)}/reset-password`, okSchema, adminAccountResetPasswordInputSchema.parse({ password })),
 
   /* health / overview */
   health: (signal?: AbortSignal) => api.get("/health", healthStatusSchema, signal),
@@ -93,6 +109,10 @@ export const adminEndpoints = {
     api.put(`/tenants/${encodeURIComponent(id)}`, tenantDetailSchema, input),
   testTenant: (id: string) =>
     api.post(`/tenants/${encodeURIComponent(id)}/test`, tenantTestResultSchema),
+  getTenantBusinessContext: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/tenant-context", tenantId), tenantBusinessContextSchema, signal),
+  putTenantBusinessContext: (input: TenantBusinessContextInput, tenantId?: string) =>
+    api.put(withTenant("/tenant-context", tenantId), tenantBusinessContextSchema, tenantBusinessContextInputSchema.parse(input)),
 
   /* conversations (read-only minimal replay) */
   listConversations: (tenantId: string | undefined, signal?: AbortSignal) => {
@@ -101,7 +121,55 @@ export const adminEndpoints = {
   },
   listConversationEvents: (conversationId: string, signal?: AbortSignal) =>
     api.get(`/conversations/${encodeURIComponent(conversationId)}/events`,
-      optionalArray(z.array(conversationEventSchema)), signal)
+      optionalArray(z.array(conversationEventSchema)), signal),
+
+  /* products */
+  listProducts: (tenantId: string | undefined, filters: { q?: string; category?: string; status?: string } = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (tenantId) params.set("tenantId", tenantId);
+    if (filters.q) params.set("q", filters.q);
+    if (filters.category) params.set("category", filters.category);
+    if (filters.status) params.set("status", filters.status);
+    const qs = params.toString();
+    return api.get(`/products${qs ? `?${qs}` : ""}`, optionalArray(z.array(productSchema)), signal);
+  },
+  getProduct: (id: string, tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant(`/products/${encodeURIComponent(id)}`, tenantId), productSchema, signal),
+  updateProduct: (id: string, input: ProductUpdateInput, tenantId?: string) =>
+    api.put(withTenant(`/products/${encodeURIComponent(id)}`, tenantId), productSchema, productUpdateInputSchema.parse(input)),
+  inactiveProduct: (id: string, tenantId?: string) =>
+    api.post(withTenant(`/products/${encodeURIComponent(id)}/inactive`, tenantId), productSchema),
+  lockProduct: (id: string, tenantId?: string) =>
+    api.post(withTenant(`/products/${encodeURIComponent(id)}/lock`, tenantId), productSchema),
+  unlockProduct: (id: string, tenantId?: string) =>
+    api.post(withTenant(`/products/${encodeURIComponent(id)}/unlock`, tenantId), productSchema),
+
+  listProductImportCapabilities: (signal?: AbortSignal) =>
+    api.get("/product-import/capabilities", optionalArray(z.array(productImportCapabilitySchema)), signal),
+  listProductImportSources: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/product-import/sources", tenantId), optionalArray(z.array(productImportSourceSchema)), signal),
+  runProductImport: (input: ProductImportSourceInput, tenantId?: string) =>
+    api.post(withTenant("/product-import/run", tenantId), productImportJobSchema, productImportSourceInputSchema.parse(input)),
+  listProductImportJobs: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/product-import/jobs", tenantId), optionalArray(z.array(productImportJobSchema)), signal),
+  getProductImportJob: (id: string, signal?: AbortSignal) =>
+    api.get(`/product-import/jobs/${encodeURIComponent(id)}`, productImportJobSchema, signal),
+  getProductImportPreview: (id: string, signal?: AbortSignal) =>
+    api.get(`/product-import/jobs/${encodeURIComponent(id)}/preview`, optionalArray(z.array(productImportPreviewItemSchema)), signal),
+  applyProductImportJob: (id: string) =>
+    api.post(`/product-import/jobs/${encodeURIComponent(id)}/apply`, productApplyResultSchema),
+  cancelProductImportJob: (id: string) =>
+    api.post(`/product-import/jobs/${encodeURIComponent(id)}/cancel`, productImportJobSchema),
+
+  /* channels */
+  listChannelCapabilities: (signal?: AbortSignal) =>
+    api.get("/channels/capabilities", optionalArray(z.array(channelCapabilitySchema)), signal),
+  listChannelConfigs: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/channels", tenantId), optionalArray(z.array(channelConfigSchema)), signal),
+  getChannelConfig: (channel: string, tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant(`/channels/${encodeURIComponent(channel)}`, tenantId), channelConfigSchema, signal),
+  saveChannelConfig: (channel: string, input: ChannelSaveInput, tenantId?: string) =>
+    api.put(withTenant(`/channels/${encodeURIComponent(channel)}`, tenantId), channelConfigSchema, channelSaveInputSchema.parse(input))
 };
 
 export type {
@@ -112,5 +180,6 @@ export type {
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult,
   ConversationSummary, ConversationEvent,
+  Product, ProductImportJob, ChannelConfig,
   HealthStatus, Overview
 };

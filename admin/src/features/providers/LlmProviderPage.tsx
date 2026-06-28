@@ -20,7 +20,6 @@ const defaultConfig = (tenantId: string): LlmProviderConfig => ({
   model: "",
   apiKey: undefined,
   timeoutMs: 10_000,
-  temperature: undefined,
   extra: {}
 });
 
@@ -41,7 +40,7 @@ export function LlmProviderPage() {
 
   return (
     <>
-      <PageHeader title="LLM Slot Provider" description="HTTP 端点 / 模型 / 超时 / Key 配置与槽位提取试运行。" />
+      <PageHeader title="LLM Slot Provider" description="系统级 HTTP 端点 / 模型 / 超时 / Key 配置与槽位提取试运行。" />
       <AsyncBoundary loading={loading} error={error} data={config} onRetry={reload}>
         {(c) => (
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -63,9 +62,6 @@ export function LlmProviderPage() {
                   </FieldGroup>
                   <FieldGroup label="Timeout (ms)">
                     <Input type="number" value={c.timeoutMs} onChange={(e) => setConfig({ ...c, timeoutMs: Number(e.target.value) })} />
-                  </FieldGroup>
-                  <FieldGroup label="Temperature">
-                    <Input type="number" step="0.1" value={c.temperature ?? 0} onChange={(e) => setConfig({ ...c, temperature: Number(e.target.value) })} />
                   </FieldGroup>
                   <div className="md:col-span-2">
                     <FieldGroup label="Extra (JSON)">

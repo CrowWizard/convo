@@ -82,9 +82,7 @@ const intentRoutingSchema = z.object({
     hasApiKey: z.boolean().optional(),
     clearApiKey: z.boolean().optional(),
     projectDescription: z.string().default(""),
-    temperature: z.number().optional(),
-    maxAttempts: z.number().optional(),
-    queryExpansion: z.boolean().optional()
+    maxAttempts: z.number().optional()
   }),
   rules: z.array(intentRuleSchema)
 }).strict();
@@ -109,6 +107,7 @@ const providerConfigInputSchema = z.object({
 
 const llmTestInputSchema = z.object({ text: z.string().min(1), slots: z.array(z.string()) }).strict();
 const knowledgeTestInputSchema = z.object({ query: z.string().min(1) }).strict();
+const tenantBusinessContextInputSchema = z.object({ businessContext: z.string().max(8_000).default("") }).strict();
 
 const toolCreateInputSchema = z.object({
   name: z.string().min(1),
@@ -203,6 +202,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/health", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     return checkHealth(db, redisUrl);
   }));
 
@@ -211,7 +211,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     if (actor === undefined) return undefined;
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), false);
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24);
-    const health = await checkHealth(db, redisUrl);
+    const health = actor.role === "platform_admin" ? await checkHealth(db, redisUrl) : null;
     const conversations24h = await countConversations(db, tenantId, since);
     const completedFlows24h = await countFlowResults(db, tenantId, since, "completed");
     const failedFlows24h = await countFlowResults(db, tenantId, since, "failed");
@@ -318,17 +318,16 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/tenants", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
-    const rows = actor.role === "tenant_admin"
-      ? await db.select().from(tenants).where(eq(tenants.id, actor.tenantId ?? ""))
-      : await db.select().from(tenants).orderBy(desc(tenants.createdAt));
+    assertPlatformAdmin(actor);
+    const rows = await db.select().from(tenants).orderBy(desc(tenants.createdAt));
     return Promise.all(rows.map((row) => mapTenantSummary(db, row)));
   }));
 
   app.get("/api/admin/tenants/:id", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     const id = readParam(request, "id");
-    assertTenantAccess(actor, id);
     const rows = await db.select().from(tenants).where(eq(tenants.id, id)).limit(1);
     return mapTenantDetail(requireRow(rows[0], "tenant_not_found", "租户不存在"));
   }));
@@ -353,22 +352,46 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.put("/api/admin/tenants/:id", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const id = readParam(request, "id");
-    assertTenantAccess(actor, id);
     const input = parseBody(tenantSaveInputSchema, request.body);
-    const update = actor.role === "platform_admin"
-      ? { name: input.name, status: input.status, settings: tenantSettingsFromInput(input), updatedAt: new Date() }
-      : { settings: tenantSettingsFromInput(input), updatedAt: new Date() };
+    const existing = requireRow((await db.select().from(tenants).where(eq(tenants.id, id)).limit(1))[0], "tenant_not_found", "租户不存在");
+    const update = {
+      name: input.name,
+      status: input.status,
+      settings: { ...toRecord(existing.settings), ...tenantSettingsFromInput(input) },
+      updatedAt: new Date()
+    };
     const rows = await db.update(tenants).set(update).where(eq(tenants.id, id)).returning();
     return mapTenantDetail(requireRow(rows[0], "tenant_not_found", "租户不存在"));
+  }));
+
+  app.get("/api/admin/tenant-context", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    const tenant = requireRow(rows[0], "tenant_not_found", "租户不存在");
+    return mapTenantBusinessContext(tenant);
+  }));
+
+  app.put("/api/admin/tenant-context", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(tenantBusinessContextInputSchema, request.body);
+    await updateTenantSettings(db, tenantId, { businessContext: (input.businessContext ?? "").trim() });
+    const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    return mapTenantBusinessContext(requireRow(rows[0], "tenant_not_found", "租户不存在"));
   }));
 
   app.post("/api/admin/tenants/:id/test", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     const id = readParam(request, "id");
-    assertTenantAccess(actor, id);
     await assertTenantExists(db, id);
     return {
       ok: true,
@@ -507,6 +530,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/intents/routing", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     return getIntentRouting(db, tenantId);
   }));
@@ -514,6 +538,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.put("/api/admin/intents/routing", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const input = parseBody(intentRoutingSchema, request.body);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
@@ -542,6 +567,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.post("/api/admin/intents/recognize", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const start = Date.now();
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
@@ -593,6 +619,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/providers/llm", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     return getProviderConfig(db, tenantId, "llm");
   }));
@@ -600,6 +627,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.put("/api/admin/providers/llm", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const input = parseBody(providerConfigInputSchema.extend({ model: z.string().min(1) }), request.body);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
@@ -609,6 +637,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.post("/api/admin/providers/llm/test", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     parseBody(llmTestInputSchema, request.body);
@@ -618,6 +647,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/providers/knowledge", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     return getProviderConfig(db, tenantId, "knowledge");
   }));
@@ -625,6 +655,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.put("/api/admin/providers/knowledge", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const input = parseBody(providerConfigInputSchema, request.body);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
@@ -634,6 +665,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.post("/api/admin/providers/knowledge/test", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
+    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     parseBody(knowledgeTestInputSchema, request.body);
@@ -930,6 +962,15 @@ function mapTenantDetail(row: typeof tenants.$inferSelect | undefined) {
   };
 }
 
+function mapTenantBusinessContext(row: typeof tenants.$inferSelect) {
+  const settings = toRecord(row.settings);
+  return {
+    tenantId: row.id,
+    businessContext: typeof settings.businessContext === "string" ? settings.businessContext : "",
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
 async function mapTenantSummary(db: AppDatabase, row: typeof tenants.$inferSelect) {
   const settings = toRecord(row.settings);
   const flowRows = await db.select({ flowName: tenantFlowVersions.flowName }).from(tenantFlowVersions).where(and(
@@ -956,7 +997,7 @@ function tenantSettingsFromInput(input: z.infer<typeof tenantSaveInputSchema>): 
     slug: input.slug,
     envJson: input.envJson,
     flowOverrides: input.flowOverrides,
-    adapterBinding: input.adapterBinding,
+    adapterBinding: input.adapterBinding ?? "intento",
     llmProviderId: input.llmProviderId,
     knowledgeProviderId: input.knowledgeProviderId
   };
@@ -1085,15 +1126,13 @@ async function getIntentRouting(db: AppDatabase, tenantId: string) {
   const settings = toRecord(tenant.settings);
   return {
     tenantId,
-    defaultAdapter: settings.adapterBinding === "intento" ? "intento" as const : "rule" as const,
+    defaultAdapter: settings.adapterBinding === "rule" ? "rule" as const : "intento" as const,
     intento: {
       model: typeof settings.intentoModel === "string" ? settings.intentoModel : "",
       baseURL: typeof settings.intentoBaseURL === "string" ? settings.intentoBaseURL : undefined,
       hasApiKey: typeof settings.intentoApiKey === "string" && settings.intentoApiKey.length > 0,
       projectDescription: latest?.projectDescription ?? "",
-      temperature: typeof settings.intentoTemperature === "number" ? settings.intentoTemperature : undefined,
-      maxAttempts: typeof settings.intentoMaxAttempts === "number" ? settings.intentoMaxAttempts : undefined,
-      queryExpansion: typeof settings.intentoQueryExpansion === "boolean" ? settings.intentoQueryExpansion : undefined
+      maxAttempts: typeof settings.intentoMaxAttempts === "number" ? settings.intentoMaxAttempts : undefined
     },
     rules: (latest?.intents ?? []).map((intent) => ({
       id: intent.intentCode,

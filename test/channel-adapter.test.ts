@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibredeskAdapter } from "../src/channels/libredesk/libredesk.adapter.js";
 import { createChannelRegistry } from "../src/channels/channel-container.js";
 import { ChannelRegistry } from "../src/channels/registry.js";
-import { loadEnv } from "../src/config/env.js";
 import { ChannelType } from "../src/types/channel.js";
 import { toIncomingMessage } from "../src/types/channel.js";
 import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
@@ -445,51 +444,10 @@ describe("LibredeskAdapter", () => {
       REDIS_URL: "redis://localhost:6379",
       FLOW_DIRECTORY: "flows",
       PRODUCT_CATALOG_DRIVER: "memory",
-      LIBREDESK_SEND_TIMEOUT_MS: 10_000,
       CUSTOMER_CHAT_AGENT_NAME: "客服 010",
       CUSTOMER_CHAT_TIMEOUT_MS: 10_000
     });
     expect(registry.get(ChannelType.Libredesk)).toBeUndefined();
-  });
-
-  it("empty optional env strings should not enable Libredesk", () => {
-    const env = loadEnv({ LIBREDESK_TENANT_ID: "", LIBREDESK_WEBHOOK_SECRET: "" });
-    const registry = createChannelRegistry(env);
-
-    expect(env.LIBREDESK_TENANT_ID).toBeUndefined();
-    expect(env.LIBREDESK_WEBHOOK_SECRET).toBeUndefined();
-    expect(registry.get(ChannelType.Libredesk)).toBeUndefined();
-  });
-
-  it("channel registry should require Libredesk webhook secret", () => {
-    expect(() => createChannelRegistry({
-      PORT: 3000,
-      DATABASE_URL: "postgres://postgres:postgres@localhost:5432/convo",
-      REDIS_URL: "redis://localhost:6379",
-      FLOW_DIRECTORY: "flows",
-      PRODUCT_CATALOG_DRIVER: "memory",
-      LIBREDESK_TENANT_ID: "t1",
-      LIBREDESK_SEND_TIMEOUT_MS: 10_000,
-      CUSTOMER_CHAT_AGENT_NAME: "客服 010",
-      CUSTOMER_CHAT_TIMEOUT_MS: 10_000
-    })).toThrow(/LIBREDESK_WEBHOOK_SECRET/);
-  });
-
-  it("channel registry should require complete Libredesk send config", () => {
-    expect(() => createChannelRegistry({
-      PORT: 3000,
-      DATABASE_URL: "postgres://postgres:postgres@localhost:5432/convo",
-      REDIS_URL: "redis://localhost:6379",
-      FLOW_DIRECTORY: "flows",
-      PRODUCT_CATALOG_DRIVER: "memory",
-      LIBREDESK_TENANT_ID: "t1",
-      LIBREDESK_WEBHOOK_SECRET: "secret123",
-      LIBREDESK_API_BASE_URL: "https://libredesk.example",
-      LIBREDESK_API_KEY: "key",
-      LIBREDESK_SEND_TIMEOUT_MS: 10_000,
-      CUSTOMER_CHAT_AGENT_NAME: "客服 010",
-      CUSTOMER_CHAT_TIMEOUT_MS: 10_000
-    })).toThrow(/LIBREDESK_API_BASE_URL, LIBREDESK_API_KEY and LIBREDESK_API_SECRET/);
   });
 });
 

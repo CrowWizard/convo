@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { navGroups } from "./navigation";
+import { visibleNavGroups } from "./navigation";
 import { TenantSwitch } from "./TenantSwitch";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/lib/auth";
@@ -14,6 +14,7 @@ import { LogOut } from "lucide-react";
  */
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
   const { account, logout } = useAuth();
+  const navGroups = visibleNavGroups(account?.role);
 
   return (
     <aside

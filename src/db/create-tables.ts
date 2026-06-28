@@ -131,6 +131,19 @@ async function createTables() {
         PRIMARY KEY (tenant_id, id)
       );
 
+      CREATE TABLE IF NOT EXISTS product_import_sources (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688')),
+        name TEXT NOT NULL,
+        url TEXT,
+        config JSONB NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+        last_job_id UUID,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS admin_accounts (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         email TEXT UNIQUE NOT NULL,
@@ -156,6 +169,38 @@ async function createTables() {
         last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         user_agent TEXT,
         ip_hash TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS product_import_jobs (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        source_id UUID REFERENCES product_import_sources(id),
+        kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688')),
+        status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'canceled')),
+        input JSONB NOT NULL DEFAULT '{}',
+        summary JSONB NOT NULL DEFAULT '{}',
+        error_code TEXT,
+        error_message TEXT,
+        started_at TIMESTAMPTZ,
+        finished_at TIMESTAMPTZ,
+        created_by UUID REFERENCES admin_accounts(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS product_import_preview_items (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        job_id UUID NOT NULL REFERENCES product_import_jobs(id) ON DELETE CASCADE,
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        product_id TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('create', 'update', 'skip_locked', 'invalid')),
+        confidence TEXT NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+        product JSONB NOT NULL,
+        existing_product JSONB,
+        diff JSONB NOT NULL DEFAULT '{}',
+        warnings JSONB NOT NULL DEFAULT '[]',
+        source_url TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
       CREATE TABLE IF NOT EXISTS tenant_provider_configs (
@@ -188,6 +233,11 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_flow_results_flow_name ON flow_results(flow_name);
       CREATE INDEX IF NOT EXISTS idx_flow_results_conversation_id ON flow_results(conversation_id);
       CREATE INDEX IF NOT EXISTS idx_products_tenant_status_category ON products(tenant_id, status, category, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_product_import_sources_tenant_kind ON product_import_sources(tenant_id, kind, status);
+      CREATE INDEX IF NOT EXISTS idx_product_import_jobs_tenant_created ON product_import_jobs(tenant_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_import_jobs_source ON product_import_jobs(source_id);
+      CREATE INDEX IF NOT EXISTS idx_product_import_preview_job_action ON product_import_preview_items(job_id, action);
+      CREATE INDEX IF NOT EXISTS idx_product_import_preview_tenant_product ON product_import_preview_items(tenant_id, product_id);
       CREATE INDEX IF NOT EXISTS idx_admin_sessions_account_expires ON admin_sessions(account_id, expires_at);
       CREATE INDEX IF NOT EXISTS idx_conversations_tenant_updated ON conversations(tenant_id, updated_at);
       CREATE INDEX IF NOT EXISTS idx_conversation_events_tenant_created ON conversation_events(tenant_id, created_at);

@@ -11,6 +11,8 @@ import { RedisSessionLock } from "./queue/session-lock.js";
 import { createRuntimeContainer } from "./runtime/runtime-container.js";
 import { createDatabase } from "./db/drizzle.js";
 import { CachedTenantConfigStore, PostgresTenantConfigStore } from "./tenant/tenant-config-store.js";
+import { ProductImportProcessor } from "./products/import/product-import-processor.js";
+import { BullMqProductImportQueue, BullMqProductImportWorker } from "./products/import/product-import-queue.js";
 
 const env = loadEnv();
 const channelDb = createDatabase(env.DATABASE_URL);
@@ -26,8 +28,15 @@ const processor = new ChannelMessageProcessor(runtime, channels, deduplicator, o
 const outboundProcessor = new OutboundMessageProcessor(channels);
 const worker = new BullMqChannelMessageWorker(env.REDIS_URL, processor);
 const outboundWorker = new BullMqOutboundMessageWorker(env.REDIS_URL, outboundProcessor);
+const productImportQueue = new BullMqProductImportQueue(env.REDIS_URL);
+const productImportProcessor = new ProductImportProcessor(channelDb.db, env);
+const productImportWorker = new BullMqProductImportWorker(env.REDIS_URL, productImportProcessor);
 
-const app = await createApp(runtime, { channels, queue, admin: { db: channelDb.db, redisUrl: env.REDIS_URL } });
+const app = await createApp(runtime, {
+  channels,
+  queue,
+  admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue }
+});
 
 let shuttingDown = false;
 
@@ -43,8 +52,10 @@ const cleanup = async (signal: NodeJS.Signals) => {
     await app.close();
     await worker.close();
     await outboundWorker.close();
+    await productImportWorker.close();
     await queue.close();
     await outboundQueue.close();
+    await productImportQueue.close();
     await deduplicator.close();
     await sessionLock.close();
     await channelDb.client.end();

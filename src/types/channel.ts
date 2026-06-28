@@ -4,6 +4,7 @@ export const ChannelType = {
   Libredesk: "libredesk",
   WecomKf: "wecom_kf",
   WechatOfficial: "wechat_official",
+  Telegram: "telegram",
   Api: "api"
 } as const;
 
@@ -13,6 +14,7 @@ export const channelTypeSchema = z.enum([
   ChannelType.Libredesk,
   ChannelType.WecomKf,
   ChannelType.WechatOfficial,
+  ChannelType.Telegram,
   ChannelType.Api
 ]);
 

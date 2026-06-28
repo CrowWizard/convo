@@ -17,7 +17,7 @@ export const healthStatusSchema = z.object({
 });
 
 export const overviewSchema = z.object({
-  health: healthStatusSchema,
+  health: healthStatusSchema.nullable(),
   metrics: z.object({
     conversations24h: z.number(),
     completedFlows24h: z.number(),
@@ -67,7 +67,22 @@ export const authMeSchema = z.object({
 
 export const okSchema = z.object({ ok: z.boolean() });
 
+export const adminAccountSchema = adminAccountMeSchema;
+
+export const adminAccountCreateInputSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(12),
+  role: z.enum(["platform_admin", "tenant_admin"]),
+  tenantId: z.string().min(1).nullable().optional(),
+  status: z.enum(["active", "disabled"]).default("active"),
+  displayName: z.string().default("")
+});
+
+export const adminAccountResetPasswordInputSchema = z.object({ password: z.string().min(12) });
+
 export type AdminAccountMe = z.infer<typeof adminAccountMeSchema>;
+export type AdminAccount = z.infer<typeof adminAccountSchema>;
+export type AdminAccountCreateInput = z.infer<typeof adminAccountCreateInputSchema>;
 export type LoginInput = z.infer<typeof loginInputSchema>;
 export type AuthMe = z.infer<typeof authMeSchema>;
 
@@ -159,9 +174,7 @@ export const intentRoutingSchema = z.object({
     hasApiKey: z.boolean().optional(),
     clearApiKey: z.boolean().optional(),
     projectDescription: z.string(),
-    temperature: z.number().optional(),
-    maxAttempts: z.number().optional(),
-    queryExpansion: z.boolean().optional()
+    maxAttempts: z.number().optional()
   }),
   rules: z.array(intentRuleSchema)
 });
@@ -304,6 +317,17 @@ export type TenantSummary = z.infer<typeof tenantSummarySchema>;
 export type TenantDetail = z.infer<typeof tenantDetailSchema>;
 export type TenantTestResult = z.infer<typeof tenantTestResultSchema>;
 
+export const tenantBusinessContextSchema = z.object({
+  tenantId: z.string(),
+  businessContext: z.string(),
+  updatedAt: z.string()
+});
+
+export const tenantBusinessContextInputSchema = z.object({ businessContext: z.string().max(8_000) });
+
+export type TenantBusinessContext = z.infer<typeof tenantBusinessContextSchema>;
+export type TenantBusinessContextInput = z.infer<typeof tenantBusinessContextInputSchema>;
+
 /* ------------------------------ conversations ------------------------------- */
 
 export const conversationSummarySchema = z.object({
@@ -327,3 +351,150 @@ export const conversationEventSchema = z.object({
 
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
 export type ConversationEvent = z.infer<typeof conversationEventSchema>;
+
+/* ----------------------------- product import ------------------------------ */
+
+export const productSourceKindSchema = z.enum(["taobao", "jd", "pdd", "1688", "custom_text"]);
+
+export const productImportCapabilitySchema = z.object({
+  kind: productSourceKindSchema,
+  enabled: z.boolean(),
+  disabledReason: z.string().optional()
+});
+
+export const taobaoImportConfigSchema = z.object({
+  shopUrl: z.string().url(),
+  categoryUrls: z.array(z.string().url()),
+  itemUrls: z.array(z.string().url()),
+  maxItems: z.number().int().positive(),
+  useCleaner: z.boolean()
+});
+
+export const productImportSourceInputSchema = z.object({
+  kind: z.literal("taobao"),
+  name: z.string().min(1),
+  url: z.string().url(),
+  config: taobaoImportConfigSchema.optional(),
+  status: z.enum(["active", "inactive"]).default("active")
+});
+
+export const productImportSourceSchema = z.object({
+  id: z.string(),
+  tenantId: z.string(),
+  kind: z.string(),
+  name: z.string(),
+  url: z.string().nullable(),
+  config: z.record(z.unknown()),
+  status: z.string(),
+  lastJobId: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+export const productImportJobSchema = z.object({
+  id: z.string(),
+  tenantId: z.string(),
+  sourceId: z.string().nullable(),
+  kind: z.string(),
+  status: z.enum(["pending", "running", "succeeded", "failed", "canceled"]),
+  input: z.record(z.unknown()),
+  summary: z.record(z.unknown()),
+  errorCode: z.string().nullable(),
+  errorMessage: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+export const productInputSchema = z.object({
+  id: z.string(),
+  category: z.string(),
+  name: z.string(),
+  spec: z.string(),
+  description: z.string(),
+  price: z.string(),
+  stock: z.string(),
+  status: z.enum(["active", "inactive"]),
+  sortOrder: z.number(),
+  attributes: z.record(z.unknown())
+});
+
+export const productSchema = productInputSchema.extend({
+  tenantId: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+export const productUpdateInputSchema = productInputSchema.omit({ id: true }).partial();
+
+export const productImportPreviewItemSchema = z.object({
+  id: z.string(),
+  jobId: z.string(),
+  tenantId: z.string(),
+  productId: z.string(),
+  action: z.enum(["create", "update", "skip_locked", "invalid"]),
+  confidence: z.enum(["high", "medium", "low"]),
+  product: productInputSchema,
+  existingProduct: z.record(z.unknown()).nullable(),
+  diff: z.record(z.unknown()),
+  warnings: z.array(z.unknown()),
+  sourceUrl: z.string().nullable(),
+  createdAt: z.string()
+});
+
+export const productApplyResultSchema = z.object({ ok: z.boolean(), appliedCount: z.number() });
+
+export type ProductImportCapability = z.infer<typeof productImportCapabilitySchema>;
+export type ProductImportSourceInput = z.infer<typeof productImportSourceInputSchema>;
+export type ProductImportSource = z.infer<typeof productImportSourceSchema>;
+export type ProductImportJob = z.infer<typeof productImportJobSchema>;
+export type ProductImportPreviewItem = z.infer<typeof productImportPreviewItemSchema>;
+export type Product = z.infer<typeof productSchema>;
+export type ProductUpdateInput = z.infer<typeof productUpdateInputSchema>;
+
+/* -------------------------------- channels --------------------------------- */
+
+export const channelTypeSchema = z.enum(["libredesk", "wecom_kf", "wechat_official", "telegram", "api"]);
+
+export const channelCapabilitySchema = z.object({
+  channel: z.string(),
+  label: z.string(),
+  enabled: z.boolean(),
+  disabledReason: z.string().optional()
+});
+
+export const channelConfigSchema = z.object({
+  tenantId: z.string(),
+  channel: z.string(),
+  externalTenantId: z.string().nullable(),
+  inboxId: z.string().nullable(),
+  status: z.string(),
+  config: z.record(z.unknown()),
+  hasWebhookSecret: z.boolean(),
+  hasApiCredentials: z.boolean(),
+  createdAt: z.string().nullable(),
+  updatedAt: z.string().nullable()
+});
+
+export const channelSaveInputSchema = z.object({
+  channel: channelTypeSchema,
+  externalTenantId: z.string().min(1).nullable().optional(),
+  inboxId: z.string().min(1).nullable().optional(),
+  status: z.enum(["active", "inactive"]),
+  config: z.object({
+    webhookSecret: z.string().optional(),
+    clearWebhookSecret: z.boolean().optional(),
+    apiBaseUrl: z.string().url().optional(),
+    apiKey: z.string().optional(),
+    apiSecret: z.string().optional(),
+    clearApiCredentials: z.boolean().optional(),
+    sendTimeoutMs: z.number().int().positive().optional(),
+    extra: z.record(z.unknown()).default({})
+  })
+});
+
+export type ChannelCapability = z.infer<typeof channelCapabilitySchema>;
+export type ChannelConfig = z.infer<typeof channelConfigSchema>;
+export type ChannelSaveInput = z.infer<typeof channelSaveInputSchema>;

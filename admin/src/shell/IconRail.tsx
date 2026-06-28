@@ -1,7 +1,8 @@
 import { NavLink } from "react-router-dom";
-import { navGroups } from "./navigation";
+import { visibleNavGroups } from "./navigation";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
+import { useAuth } from "@/lib/auth";
 
 /*
  * IconRail — 3rem vertical icon rail (DESIGN.md §5 Navigation).
@@ -10,6 +11,8 @@ import { cn } from "@/lib/cn";
  * the rail collapses the second-level sidebar separately.
  */
 export function IconRail({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { account } = useAuth();
+  const navGroups = visibleNavGroups(account?.role);
   const groupIcons = navGroups.map((g) => ({ group: g, item: g.items[0] }));
 
   return (

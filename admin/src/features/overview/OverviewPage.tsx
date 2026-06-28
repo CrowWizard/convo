@@ -1,6 +1,7 @@
 import { useAsync } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type Overview, type HealthStatus } from "@/lib/endpoints";
+import { useAuth } from "@/lib/auth";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { AsyncBoundary, EmptyState } from "@/components/state-view";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { RefreshCw } from "lucide-react";
 
 export function OverviewPage() {
+  const { account } = useAuth();
   const { activeTenantId } = useActiveTenant();
   const { data, loading, error, reload } = useAsync(
     (signal) => adminEndpoints.overview(activeTenantId, signal),
@@ -19,7 +21,7 @@ export function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description="引擎健康聚合与最近事件。Workspace 内所有配置改动以租户上下文为准。"
+        description={account?.role === "tenant_admin" ? "当前租户的 24h 会话、Flow 结果与最近事件。" : "引擎健康聚合与最近事件。Workspace 内所有配置改动以租户上下文为准。"}
         actions={
           <Button variant="outline" size="sm" onClick={reload}>
             <RefreshCw size={14} /> 刷新
@@ -30,7 +32,7 @@ export function OverviewPage() {
       <AsyncBoundary loading={loading} error={error} data={data} onRetry={reload}>
         {(ov) => (
           <div className="mt-5 flex flex-col gap-5">
-            <HealthCard health={ov.health} />
+            {ov.health ? <HealthCard health={ov.health} /> : null}
             <MetricsCard metrics={ov.metrics} />
             <RecentEventsCard events={ov.recentEvents} />
           </div>

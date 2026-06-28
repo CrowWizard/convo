@@ -87,3 +87,23 @@
 | 2026-06-27 19:54 CST | 实施 Admin API 与后台账号会话 | 已新增 `admin_accounts`、`admin_sessions`、`tenant_provider_configs`、`tenant_tool_definitions` 表 schema 和 `db:init` SQL；新增 `/api/admin` Cookie 会话、账号、租户、概览、Flow、Intent、Tool、Provider、Conversation 端点；新增 `admin:seed` 初始化平台管理员命令。 |
 | 2026-06-27 19:54 CST | 改造 admin 前端登录态与租户上下文 | 已将前端从 `x-admin-token` 主流程切到 `credentials: "include"`；新增 `/login`、`AuthProvider`、受保护路由、共享 `TenantProvider`、侧栏账号区与登出；修正 Flow validate body、Tenant POST、Provider 敏感字段和各页面 tenantId 透传。 |
 | 2026-06-27 19:55 CST | 验证 Admin API 实施 | `pnpm --filter convo-admin build` 通过；`pnpm run build` 通过；`pnpm run test:run` 通过，15 个测试文件、94 个测试全部通过，并新增 Admin API 未登录/Content-Type 边界测试。 |
+| 2026-06-28 12:56 CST | 读取商品 URL 导入实施计划 | 已确认 `.kilo/plans/1782558896486-product-url-import-plan.md` 为本轮实现来源，范围覆盖商品导入、商品维护、旧 CLI/JSON 清理和本地验证。 |
+| 2026-06-28 13:15 CST | 新增商品导入后端基线 | 已添加 `product_import_sources`、`product_import_jobs`、`product_import_preview_items` schema 与 `db:init` SQL，新增商品导入 adapter registry、淘宝 URL 校验、preview diff/apply、BullMQ queue/worker 和 Product Admin API。 |
+| 2026-06-28 13:22 CST | 清理旧商品 CLI/JSON 链路 | 已删除 `etc/scrape-products.ts`、`etc/seed-products.ts`、`etc/goodchip/product-sources.json`、`etc/goodchip/products.json`，并移除 `products:seed` 与 `products:scrape*` scripts。 |
+| 2026-06-28 13:32 CST | 新增后台商品页面 | 已添加 Products 列表、URL 导入创建、导入任务预览、商品详情维护页面和侧栏导航；前端契约与 endpoints 已补齐 product import / products API。 |
+| 2026-06-28 13:35 CST | 补充商品导入测试 | 已新增淘宝 URL normalize/itemId 纯函数测试和 Product Admin 未登录边界测试。 |
+| 2026-06-28 13:46 CST | 执行商品导入本地验证 | `pnpm run build` 通过；`pnpm run test:run` 通过，16 个测试文件、96 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 14:42 CST | 新增后台 Channels 配置 | 已添加 `/api/admin/channels` capabilities/list/detail/save API，Libredesk 支持后台保存 webhook secret、API 凭证、inbox、external tenant 和 timeout，企业微信、微信公众号、Telegram 以 disabled 能力返回。 |
+| 2026-06-28 14:45 CST | 调整运行配置说明 | `PRODUCT_CATALOG_DRIVER` 默认改为 `postgres`，`.env.example` 标注 `INTENTO_INTENTS_CONFIG` 仅为 `tenant:publish` 初始化导入，Libredesk 环境变量仅作初始化导入，正式配置优先后台维护。 |
+| 2026-06-28 14:47 CST | 新增 Channels 前端页面与测试 | 已添加 `/channels` 页面、前端契约和 endpoints；新增 Channel Admin 未登录边界测试。 |
+| 2026-06-28 14:50 CST | 执行 Channels 配置本地验证 | `pnpm run build` 通过；`pnpm run test:run` 通过，17 个测试文件、97 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 14:58 CST | 删除旧租户发布与 Libredesk 环境变量入口 | 已移除 `tenant:publish` script、`etc/publish-tenant-config.ts`、`INTENTO_INTENTS_CONFIG` 和运行时 `LIBREDESK_*` 配置；Libredesk 正式配置统一走后台 Channels 页面与 `tenant_channel_configs`。 |
+| 2026-06-28 15:03 CST | 验证旧初始化入口清理 | `pnpm run build` 通过；`pnpm run test:run` 通过，17 个测试文件、94 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 18:47 CST | 收敛租户后台配置表单 | 已将租户编辑页普通区简化为名称、只读租户 ID 和状态；隐藏 LLM/Knowledge Provider ID；将 Adapter、Flow 覆盖和高级变量移入高级设置；端到端试运行改为健康检查文案。 |
+| 2026-06-28 18:48 CST | 验证租户后台表单收敛 | `pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 18:53 CST | 设置租户默认 Adapter 与租户管理员入口 | 已将新租户默认 `adapterBinding` 改为 `intento`，Intent 路由默认值改为除显式 `rule` 外使用 `intento`；租户详情页新增平台管理员可用的租户管理员账号创建与查看入口。 |
+| 2026-06-28 18:54 CST | 验证租户登录入口变更 | `pnpm run build` 通过；`pnpm run test:run` 通过，17 个测试文件、94 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 19:11 CST | 收紧租户管理员权限边界 | 已禁止租户管理员访问租户管理、系统健康、系统设置、LLM/Knowledge Provider 与 Intento 配置；Overview 对租户管理员只返回自身租户业务指标和最近事件；前端导航和直达路由同步按角色过滤。 |
+| 2026-06-28 19:12 CST | 验证租户权限收紧 | `pnpm run build` 通过；`pnpm run test:run` 通过，17 个测试文件、94 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
+| 2026-06-28 19:28 CST | 调整 Intento 参数与租户业务上下文 | 已从 Intento HTTP 调用中移除 `temperature` 请求参数；系统 Intents 页面移除 Temperature、Query Expansion 和 Project Description 配置；新增租户可编辑的“业务上下文”页面，并让运行时 Intento 优先使用该字段作为业务背景。 |
+| 2026-06-28 19:29 CST | 验证 Intento 与业务上下文调整 | `pnpm run build` 通过；`pnpm run test:run` 通过，17 个测试文件、94 个测试全部通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |

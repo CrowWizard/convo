@@ -1,9 +1,12 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { registerAdminRoutes } from "./admin/http/admin-routes.js";
+import { registerChannelAdminRoutes } from "./admin/http/channel-admin-routes.js";
+import { registerProductAdminRoutes } from "./admin/http/product-admin-routes.js";
 import { registerChannelWebhookController } from "./api/channel-webhook.controller.js";
 import { registerChatController } from "./api/chat.controller.js";
 import type { ChannelRegistry } from "./channels/registry.js";
 import type { AppDatabase } from "./db/drizzle.js";
+import type { ProductImportJobQueue } from "./products/import/product-import-queue.js";
 import type { IncomingMessageQueue } from "./queue/message-queue.js";
 import type { RuntimeService } from "./runtime/runtime.service.js";
 
@@ -13,6 +16,7 @@ type CreateAppOptions = {
   admin?: {
     db: AppDatabase;
     redisUrl: string;
+    productImportQueue?: ProductImportJobQueue;
   };
 };
 
@@ -26,6 +30,11 @@ export async function createApp(runtime: RuntimeService, options: CreateAppOptio
 
   if (options.admin !== undefined) {
     await registerAdminRoutes(app, options.admin);
+    await registerChannelAdminRoutes(app, { db: options.admin.db });
+    const productAdminOptions = options.admin.productImportQueue === undefined
+      ? { db: options.admin.db }
+      : { db: options.admin.db, productImportQueue: options.admin.productImportQueue };
+    await registerProductAdminRoutes(app, productAdminOptions);
   }
 
   if (options.channels !== undefined && options.queue !== undefined) {

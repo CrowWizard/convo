@@ -40,7 +40,8 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
 
   public async resolveAgentConfig(context: RuntimeContext): Promise<TenantAgentRuntimeConfig> {
     const tenantId = context.session.tenantId;
-    const [flows, intents, defaultAgent] = await Promise.all([
+    const [tenant, flows, intents, defaultAgent] = await Promise.all([
+      this.store.getActiveTenant(tenantId),
       this.store.getPublishedFlows(tenantId),
       this.store.getPublishedIntents(tenantId),
       this.store.getDefaultAgent(tenantId)
@@ -48,7 +49,7 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
 
     const result: TenantAgentRuntimeConfig = {
       flows: new FlowRegistry(flows.map((flow) => flow.definition)),
-      intents: this.createIntentAdapter(intents),
+      intents: this.createIntentAdapter(intents, businessContextFromSettings(tenant?.settings)),
       defaultAgentName: defaultAgent?.displayName ?? this.options.defaultAgentName ?? defaultSalesAgentName
     };
 
@@ -75,7 +76,10 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
     return (await this.store.getPublishedFlows(tenantId)).find((flow) => flow.flowName === flowName)?.version;
   }
 
-  private createIntentAdapter(intents: Awaited<ReturnType<TenantConfigStore["getPublishedIntents"]>>): IntentRecognitionAdapter {
+  private createIntentAdapter(
+    intents: Awaited<ReturnType<TenantConfigStore["getPublishedIntents"]>>,
+    businessContext: string | undefined
+  ): IntentRecognitionAdapter {
     if (
       intents === undefined ||
       intents.intents.length === 0
@@ -84,7 +88,7 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
     }
 
     if (
-      intents.projectDescription.length === 0 ||
+      (businessContext === undefined || businessContext.length === 0) && intents.projectDescription.length === 0 ||
       this.options.intentoModel === undefined ||
       this.options.intentoApiKey === undefined
     ) {
@@ -92,7 +96,7 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
     }
 
     const config: ConstructorParameters<typeof IntentoAdapter>[0] = {
-      projectDescription: intents.projectDescription,
+      projectDescription: businessContext ?? intents.projectDescription,
       intents: intents.intents,
       model: this.options.intentoModel,
       apiKey: this.options.intentoApiKey
@@ -104,6 +108,11 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
 
     return new IntentoAdapter(config);
   }
+}
+
+function businessContextFromSettings(settings: Record<string, unknown> | undefined): string | undefined {
+  const value = settings?.businessContext;
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 export class StaticTenantRuntimeConfigResolver implements TenantRuntimeConfigResolver {
