@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, or } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { AppDatabase } from "../../db/drizzle.js";
 import {
@@ -8,16 +8,26 @@ import {
   adminSessions,
   productImportJobs,
   productImportPreviewItems,
+  productImportSnapshotSessions,
+  productImportSnapshotUploads,
   productImportSources,
   products,
   tenants
 } from "../../db/schema/index.js";
 import { createProductSourceAdapterRegistry } from "../../products/import/adapter-registry.js";
-import { applyPreviewItems } from "../../products/import/diff-apply.js";
+import { applyPreviewItems, buildPreviewItems } from "../../products/import/diff-apply.js";
 import { productInputSchema, productUpdateInputSchema } from "../../products/import/product-input.js";
 import type { ProductImportJobQueue } from "../../products/import/product-import-queue.js";
+import {
+  buildTaobaoProductFromSnapshot,
+  extractTaobaoItemId,
+  isTaobaoItemUrl,
+  normalizeTaobaoUrl,
+  type TaobaoPageSnapshot
+} from "../../products/import/taobao-adapter.js";
 
 const SESSION_COOKIE = "convo_admin_session";
+const SNAPSHOT_SESSION_DEFAULT_TTL_MINUTES = 5;
 
 const taobaoConfigSchema = z.object({
   shopUrl: z.string().url(),
@@ -40,6 +50,103 @@ const productListQuerySchema = z.object({
   q: z.string().optional(),
   category: z.string().optional(),
   status: z.enum(["active", "inactive"]).optional()
+}).strict();
+
+const sellerSnapshotSchema = z.object({
+  sellerId: z.string().optional(),
+  shopId: z.string().optional(),
+  shopName: z.string().optional(),
+  sellerNick: z.string().optional(),
+  sellerType: z.string().optional()
+}).strict();
+
+const skuDimensionSnapshotSchema = z.object({
+  pid: z.string(),
+  name: z.string(),
+  values: z.array(z.object({
+    vid: z.string(),
+    name: z.string(),
+    image: z.string().optional(),
+    selected: z.boolean().optional(),
+    empty: z.boolean().optional()
+  }).strict())
+}).strict();
+
+const skuDetailSnapshotSchema = z.object({
+  skuId: z.string(),
+  propPath: z.string().default(""),
+  options: z.array(z.object({
+    pid: z.string(),
+    name: z.string(),
+    vid: z.string(),
+    value: z.string()
+  }).strict()).default([]),
+  price: z.string().optional(),
+  priceTitle: z.string().optional(),
+  promotionPrice: z.string().optional(),
+  promotionPriceTitle: z.string().optional(),
+  quantity: z.number().int().optional(),
+  quantityText: z.string().optional(),
+  available: z.boolean(),
+  logisticsTime: z.string().optional()
+}).strict();
+
+const factSnapshotSchema = z.object({
+  key: z.string(),
+  value: z.string(),
+  source: z.enum(["structured", "dom", "derived", "manual"]).optional(),
+  confidence: z.enum(["high", "medium", "low"]).optional(),
+  answerable: z.boolean().optional(),
+  status: z.enum(["approved", "needs_review", "rejected"]).optional(),
+  reason: z.string().optional(),
+  originalValue: z.string().optional(),
+  updatedAt: z.string().optional(),
+  updatedBy: z.string().optional()
+}).strict();
+
+const mediaSnapshotSchema = z.object({
+  mainImages: z.array(z.string().url()).default([]),
+  descImages: z.array(z.object({ url: z.string().url(), label: z.string().optional() }).strict()).default([])
+}).strict();
+
+const taobaoSnapshotSchema = z.object({
+  sourceUrl: z.string().url().optional(),
+  url: z.string().url().optional(),
+  capturedAt: z.string().optional(),
+  siteType: z.string().default(""),
+  itemId: z.string().default(""),
+  title: z.string().default(""),
+  subtitle: z.string().default(""),
+  metaDescription: z.string().default(""),
+  priceText: z.string().default(""),
+  stockText: z.string().default(""),
+  skuOptions: z.array(z.string()).default([]),
+  seller: sellerSnapshotSchema.optional(),
+  media: mediaSnapshotSchema.optional(),
+  skuDimensions: z.array(skuDimensionSnapshotSchema).default([]),
+  skuDetails: z.array(skuDetailSnapshotSchema).default([]),
+  facts: z.array(factSnapshotSchema).default([]),
+  rawStructuredHints: z.record(z.unknown()).default({}),
+  detailAttributes: z.record(z.string()).default({}),
+  mainImages: z.array(z.string().url()).default([]),
+  descImages: z.array(z.string().url()).default([]),
+  images: z.array(z.string().url()).default([]),
+  visibleText: z.string().default(""),
+  scriptDataHints: z.array(z.record(z.unknown())).default([])
+}).passthrough();
+
+const previewItemUpdateSchema = z.object({
+  product: productInputSchema,
+  warnings: z.array(z.string()).optional()
+}).strict();
+
+const snapshotUploadSchema = z.object({
+  uploadToken: z.string().min(24),
+  snapshot: taobaoSnapshotSchema
+}).strict();
+
+const snapshotSessionCreateSchema = z.object({
+  expiresInMinutes: z.number().int().positive().max(24 * 60).optional()
 }).strict();
 
 type ProductAdminRoutesOptions = {
@@ -67,7 +174,10 @@ class HttpError extends Error {
   }
 }
 
-export async function registerProductAdminRoutes(app: FastifyInstance, options: ProductAdminRoutesOptions): Promise<void> {
+export async function registerProductAdminRoutes(
+  app: FastifyInstance,
+  options: ProductAdminRoutesOptions
+): Promise<void> {
   const { db, productImportQueue } = options;
   const registry = createProductSourceAdapterRegistry();
 
@@ -131,13 +241,62 @@ export async function registerProductAdminRoutes(app: FastifyInstance, options: 
     return mapJob(job);
   }));
 
+  app.post("/api/admin/product-import/snapshot-sessions", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(snapshotSessionCreateSchema, request.body);
+    const created = await createSnapshotSession(db, tenantId, actor.id, input.expiresInMinutes);
+    return created;
+  }));
+
+  app.get("/api/admin/product-import/snapshot-sessions", route(async (request) => {
+    const actor = await requireActor(db, request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    return listSnapshotSessions(db, tenantId);
+  }));
+
+  app.post("/api/admin/product-import/snapshot-sessions/:id/cancel", route(async (request) => {
+    const actor = await requireActor(db, request);
+    const session = await getSnapshotSessionById(db, readParam(request, "id"));
+    assertTenantAccess(actor, session.tenantId);
+    if (session.status !== "pending" && session.status !== "uploaded") {
+      return mapSnapshotSession(session, undefined, []);
+    }
+    const rows = await db.update(productImportSnapshotSessions).set({
+      status: "expired",
+      lastError: "手动作废",
+      usedAt: new Date(),
+      updatedAt: new Date()
+    }).where(eq(productImportSnapshotSessions.id, session.id)).returning();
+    return mapSnapshotSession(
+      requireRow(rows[0], "snapshot_session_not_found", "快照导入会话不存在"),
+      undefined,
+      []
+    );
+  }));
+
+  app.options("/api/admin/product-import/snapshot-sessions/:id/upload", async (_request, reply) => {
+    setSnapshotCorsHeaders(reply);
+    return reply.status(204).send();
+  });
+
+  app.post("/api/admin/product-import/snapshot-sessions/:id/upload", route(async (request, reply) => {
+    setSnapshotCorsHeaders(reply);
+    assertJsonRequest(request);
+    const input = parseBody(snapshotUploadSchema, request.body);
+    const job = await uploadSnapshotSession(db, readParam(request, "id"), input.uploadToken, input.snapshot);
+    return mapJob(job);
+  }));
+
   app.get("/api/admin/product-import/jobs", route(async (request) => {
     const actor = await requireActor(db, request);
     const query = request.query as Record<string, unknown>;
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const sourceId = typeof query.sourceId === "string" && query.sourceId.length > 0 ? query.sourceId : undefined;
     const rows = sourceId === undefined
-      ? await db.select().from(productImportJobs).where(eq(productImportJobs.tenantId, tenantId)).orderBy(desc(productImportJobs.createdAt))
+      ? await db.select().from(productImportJobs).where(eq(productImportJobs.tenantId, tenantId))
+        .orderBy(desc(productImportJobs.createdAt))
       : await db.select().from(productImportJobs).where(and(
         eq(productImportJobs.tenantId, tenantId),
         eq(productImportJobs.sourceId, sourceId)
@@ -160,11 +319,26 @@ export async function registerProductAdminRoutes(app: FastifyInstance, options: 
     return rows.map(mapPreviewItem);
   }));
 
+  app.put("/api/admin/product-import/jobs/:id/preview/:previewItemId", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const job = await getJobById(db, readParam(request, "id"));
+    assertTenantAccess(actor, job.tenantId);
+    if (job.status !== "succeeded") {
+      throw new HttpError(409, "job_not_editable", "只有成功生成预览的任务可以修改预览项");
+    }
+    const input = parseBody(previewItemUpdateSchema, request.body);
+    const row = await updatePreviewItem(db, job, readParam(request, "previewItemId"), input);
+    return mapPreviewItem(row);
+  }));
+
   app.post("/api/admin/product-import/jobs/:id/apply", route(async (request) => {
     const actor = await requireActor(db, request);
     const job = await getJobById(db, readParam(request, "id"));
     assertTenantAccess(actor, job.tenantId);
-    if (job.status !== "succeeded") throw new HttpError(409, "job_not_succeeded", "只有成功生成预览的任务可以应用");
+    if (job.status !== "succeeded") {
+      throw new HttpError(409, "job_not_succeeded", "只有成功生成预览的任务可以应用");
+    }
     const appliedCount = await applyPreviewItems(db, job.tenantId, job.id);
     return { ok: true, appliedCount };
   }));
@@ -174,7 +348,11 @@ export async function registerProductAdminRoutes(app: FastifyInstance, options: 
     const job = await getJobById(db, readParam(request, "id"));
     assertTenantAccess(actor, job.tenantId);
     if (job.status !== "pending") throw new HttpError(409, "job_not_pending", "首期只支持取消 pending 任务");
-    const rows = await db.update(productImportJobs).set({ status: "canceled", finishedAt: new Date(), updatedAt: new Date() })
+    const rows = await db.update(productImportJobs).set({
+      status: "canceled",
+      finishedAt: new Date(),
+      updatedAt: new Date()
+    })
       .where(eq(productImportJobs.id, job.id)).returning();
     return mapJob(requireRow(rows[0], "job_not_found", "导入任务不存在"));
   }));
@@ -185,7 +363,9 @@ export async function registerProductAdminRoutes(app: FastifyInstance, options: 
     const tenantId = await resolveTenantScope(db, actor, query.tenantId, true);
     const conditions = [eq(products.tenantId, tenantId)];
     if (query.status !== undefined) conditions.push(eq(products.status, query.status));
-    if (query.category !== undefined && query.category.trim().length > 0) conditions.push(eq(products.category, query.category.trim()));
+    if (query.category !== undefined && query.category.trim().length > 0) {
+      conditions.push(eq(products.category, query.category.trim()));
+    }
     if (query.q !== undefined && query.q.trim().length > 0) {
       const pattern = `%${query.q.trim()}%`;
       conditions.push(or(
@@ -245,7 +425,9 @@ async function requireActor(db: AppDatabase, request: FastifyRequest): Promise<A
   const sessionHash = createHash("sha256").update(token).digest("hex");
   const sessions = await db.select().from(adminSessions).where(eq(adminSessions.id, sessionHash)).limit(1);
   const session = sessions[0];
-  if (session === undefined || session.expiresAt.getTime() <= Date.now()) throw new HttpError(401, "unauthorized", "登录已过期");
+  if (session === undefined || session.expiresAt.getTime() <= Date.now()) {
+    throw new HttpError(401, "unauthorized", "登录已过期");
+  }
   const accounts = await db.select().from(adminAccounts).where(eq(adminAccounts.id, session.accountId)).limit(1);
   const account = accounts[0];
   if (account === undefined || account.status !== "active") throw new HttpError(401, "unauthorized", "登录已过期");
@@ -295,7 +477,12 @@ function readQueryTenantId(request: FastifyRequest): string | undefined {
   return typeof query.tenantId === "string" && query.tenantId.length > 0 ? query.tenantId : undefined;
 }
 
-async function resolveTenantScope(db: AppDatabase, actor: AdminActor, requestedTenantId: string | undefined, required: true): Promise<string> {
+async function resolveTenantScope(
+  db: AppDatabase,
+  actor: AdminActor,
+  requestedTenantId: string | undefined,
+  required: true
+): Promise<string> {
   if (actor.role === "tenant_admin") {
     if (actor.tenantId === null) throw new HttpError(403, "invalid_actor", "租户管理员缺少租户绑定");
     return actor.tenantId;
@@ -366,12 +553,251 @@ async function createJobFromSource(db: AppDatabase, source: typeof productImport
     createdBy: actorId
   }).returning();
   const job = requireRow(rows[0], "job_create_failed", "导入任务创建失败");
-  await db.update(productImportSources).set({ lastJobId: job.id, updatedAt: new Date() }).where(eq(productImportSources.id, source.id));
+  await db.update(productImportSources).set({ lastJobId: job.id, updatedAt: new Date() })
+    .where(eq(productImportSources.id, source.id));
   return job;
 }
 
+async function createSnapshotSession(
+  db: AppDatabase,
+  tenantId: string,
+  actorId: string,
+  expiresInMinutes = SNAPSHOT_SESSION_DEFAULT_TTL_MINUTES
+) {
+  const uploadToken = randomBytes(32).toString("base64url");
+  const rows = await db.insert(productImportSnapshotSessions).values({
+    tenantId,
+    kind: "taobao",
+    status: "pending",
+    tokenHash: hashToken(uploadToken),
+    createdBy: actorId,
+    expiresAt: new Date(Date.now() + expiresInMinutes * 60 * 1000),
+    metadata: {}
+  }).returning();
+  const session = requireRow(rows[0], "snapshot_session_create_failed", "快照导入会话创建失败");
+  return mapSnapshotSession(session, uploadToken);
+}
+
+async function listSnapshotSessions(db: AppDatabase, tenantId: string) {
+  const rows = await db.select().from(productImportSnapshotSessions)
+    .where(eq(productImportSnapshotSessions.tenantId, tenantId))
+    .orderBy(desc(productImportSnapshotSessions.createdAt))
+    .limit(20);
+  const result = [];
+  for (const row of rows) {
+    result.push(mapSnapshotSession(row, undefined, await listSnapshotUploads(db, row.id)));
+  }
+  return result;
+}
+
+async function listSnapshotUploads(db: AppDatabase, sessionId: string) {
+  const uploads = await db.select().from(productImportSnapshotUploads)
+    .where(eq(productImportSnapshotUploads.sessionId, sessionId))
+    .orderBy(desc(productImportSnapshotUploads.createdAt))
+    .limit(20);
+  const result = [];
+  for (const upload of uploads) {
+    const previewRows = await db.select().from(productImportPreviewItems)
+      .where(eq(productImportPreviewItems.jobId, upload.jobId)).limit(5);
+    result.push({
+      id: upload.id,
+      jobId: upload.jobId,
+      sourceUrl: upload.sourceUrl,
+      title: upload.title,
+      createdAt: upload.createdAt.toISOString(),
+      preview: previewRows.map(mapSnapshotPreviewSummary)
+    });
+  }
+  return result;
+}
+
+function mapSnapshotPreviewSummary(row: typeof productImportPreviewItems.$inferSelect) {
+  return {
+    id: row.id,
+    productId: row.productId,
+    action: row.action,
+    confidence: row.confidence,
+    productName: typeof row.product.name === "string" ? row.product.name : row.productId,
+    spec: typeof row.product.spec === "string" ? row.product.spec : "",
+    warnings: Array.isArray(row.warnings) ? row.warnings.map(String) : []
+  };
+}
+
+async function getSnapshotSessionById(db: AppDatabase, id: string) {
+  const rows = await db.select().from(productImportSnapshotSessions)
+    .where(eq(productImportSnapshotSessions.id, id)).limit(1);
+  return requireRow(rows[0], "snapshot_session_not_found", "快照导入会话不存在");
+}
+
+async function uploadSnapshotSession(
+  db: AppDatabase,
+  sessionId: string,
+  uploadToken: string,
+  snapshotInput: z.infer<typeof taobaoSnapshotSchema>
+) {
+  const sessionRows = await db.select().from(productImportSnapshotSessions)
+    .where(eq(productImportSnapshotSessions.id, sessionId)).limit(1);
+  const session = requireRow(sessionRows[0], "snapshot_session_not_found", "快照导入会话不存在");
+
+  if (session.status === "expired") throw new HttpError(410, "snapshot_session_expired", "快照导入会话已失效");
+  if (session.status === "failed") throw new HttpError(409, "snapshot_session_failed", "快照导入会话已失败，请重新创建");
+  if (session.expiresAt.getTime() <= Date.now()) {
+    await db.update(productImportSnapshotSessions).set({ status: "expired", updatedAt: new Date() })
+      .where(eq(productImportSnapshotSessions.id, session.id));
+    throw new HttpError(410, "snapshot_session_expired", "快照导入会话已过期，请在后台重新创建");
+  }
+  if (session.tokenHash !== hashToken(uploadToken)) {
+    throw new HttpError(401, "invalid_snapshot_token", "快照上传 token 无效");
+  }
+
+  try {
+    const snapshot = normalizeSnapshotInput(snapshotInput);
+    const itemId = extractTaobaoItemId(snapshot.url);
+    if (itemId === null || !isTaobaoItemUrl(snapshot.url)) {
+      throw new HttpError(400, "invalid_snapshot_url", "仅支持淘宝或天猫单品详情页快照");
+    }
+
+    const jobRows = await db.insert(productImportJobs).values({
+      tenantId: session.tenantId,
+      sourceId: null,
+      kind: "taobao",
+      status: "running",
+      input: {
+        kind: "taobao",
+        mode: "browser_snapshot",
+        url: snapshot.url,
+        capturedAt: snapshotInput.capturedAt ?? null,
+        title: snapshot.title
+      },
+      summary: {},
+      createdBy: session.createdBy,
+      startedAt: new Date()
+    }).returning();
+    const job = requireRow(jobRows[0], "job_create_failed", "导入任务创建失败");
+    const built = buildTaobaoProductFromSnapshot(snapshot, itemId, job.id, session.tenantId);
+    const previewItems = await buildPreviewItems(db, session.tenantId, [{
+      productId: built.product.id,
+      action: "create",
+      confidence: built.confidence,
+      product: built.product,
+      existingProduct: null,
+      diff: {},
+      warnings: built.warnings,
+      sourceUrl: snapshot.url
+    }]);
+
+    if (previewItems.length > 0) {
+      await db.insert(productImportPreviewItems).values(previewItems.map((item) => ({
+        jobId: job.id,
+        tenantId: session.tenantId,
+        productId: item.productId,
+        action: item.action,
+        confidence: item.confidence,
+        product: item.product,
+        existingProduct: item.existingProduct ?? null,
+        diff: item.diff,
+        warnings: item.warnings,
+        sourceUrl: item.sourceUrl ?? null
+      })));
+    }
+
+    await db.insert(productImportSnapshotUploads).values({
+      sessionId: session.id,
+      jobId: job.id,
+      sourceUrl: snapshot.url,
+      title: snapshot.title
+    });
+
+    const finishedAt = new Date();
+    const updatedJobRows = await db.update(productImportJobs).set({
+      status: "succeeded",
+      summary: summarizePreview(previewItems, 1),
+      finishedAt,
+      updatedAt: finishedAt
+    }).where(eq(productImportJobs.id, job.id)).returning();
+    await db.update(productImportSnapshotSessions).set({
+      status: "uploaded",
+      jobId: job.id,
+      usedAt: finishedAt,
+      metadata: { sourceUrl: snapshot.url, title: snapshot.title, capturedAt: snapshotInput.capturedAt ?? null },
+      updatedAt: finishedAt
+    }).where(eq(productImportSnapshotSessions.id, session.id));
+    return requireRow(updatedJobRows[0], "job_not_found", "导入任务不存在");
+  } catch (error) {
+    if (error instanceof HttpError) {
+      await db.update(productImportSnapshotSessions).set({
+        lastError: error.message,
+        updatedAt: new Date()
+      }).where(eq(productImportSnapshotSessions.id, session.id));
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : "快照解析失败";
+    await db.update(productImportSnapshotSessions).set({
+      lastError: message,
+      updatedAt: new Date()
+    }).where(eq(productImportSnapshotSessions.id, session.id));
+    throw new HttpError(400, "snapshot_parse_failed", message);
+  }
+}
+
+function normalizeSnapshotInput(input: z.infer<typeof taobaoSnapshotSchema>): TaobaoPageSnapshot {
+  const sourceUrl = input.sourceUrl ?? input.url;
+  if (sourceUrl === undefined) throw new HttpError(400, "snapshot_url_required", "快照缺少商品 URL");
+  const normalizedUrl = normalizeTaobaoUrl(sourceUrl);
+  if (normalizedUrl === null) throw new HttpError(400, "invalid_snapshot_url", "快照商品 URL 无效");
+  return {
+    url: normalizedUrl,
+    siteType: input.siteType,
+    itemId: input.itemId,
+    title: input.title,
+    subtitle: input.subtitle,
+    metaDescription: input.metaDescription,
+    priceText: input.priceText,
+    stockText: input.stockText,
+    skuOptions: input.skuOptions,
+    seller: input.seller,
+    media: input.media,
+    skuDimensions: input.skuDimensions,
+    skuDetails: input.skuDetails,
+    facts: input.facts,
+    rawStructuredHints: input.rawStructuredHints,
+    detailAttributes: input.detailAttributes,
+    mainImages: input.mainImages,
+    descImages: input.descImages,
+    images: input.images,
+    visibleText: input.visibleText
+  };
+}
+
+function summarizePreview(
+  items: Array<{ action: string; confidence: string; warnings: string[] }>,
+  totalDiscovered: number
+) {
+  return {
+    totalDiscovered,
+    totalPreview: items.length,
+    newCount: items.filter((item) => item.action === "create").length,
+    updateCount: items.filter((item) => item.action === "update").length,
+    warningCount: items.filter((item) => item.warnings.length > 0).length,
+    lowConfidenceCount: items.filter((item) => item.confidence === "low").length,
+    appliedCount: 0
+  };
+}
+
+function hashToken(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function setSnapshotCorsHeaders(reply: FastifyReply): void {
+  reply.header("Access-Control-Allow-Origin", "*");
+  reply.header("Access-Control-Allow-Methods", "POST, OPTIONS");
+  reply.header("Access-Control-Allow-Headers", "Content-Type");
+}
+
 async function enqueue(queue: ProductImportJobQueue | undefined, jobId: string): Promise<void> {
-  if (queue === undefined) throw new HttpError(503, "product_import_queue_unavailable", "商品导入队列未启动");
+  if (queue === undefined) {
+    throw new HttpError(503, "product_import_queue_unavailable", "商品导入队列未启动");
+  }
   await queue.enqueue(jobId);
 }
 
@@ -380,8 +806,56 @@ async function getJobById(db: AppDatabase, id: string) {
   return requireRow(rows[0], "job_not_found", "导入任务不存在");
 }
 
+async function updatePreviewItem(
+  db: AppDatabase,
+  job: typeof productImportJobs.$inferSelect,
+  previewItemId: string,
+  input: z.infer<typeof previewItemUpdateSchema>
+) {
+  const rows = await db.select().from(productImportPreviewItems)
+    .where(and(eq(productImportPreviewItems.id, previewItemId), eq(productImportPreviewItems.jobId, job.id)))
+    .limit(1);
+  const current = requireRow(rows[0], "preview_item_not_found", "导入预览项不存在");
+  if (current.tenantId !== job.tenantId) throw new HttpError(403, "forbidden", "预览项租户不匹配");
+
+  const product = productInputSchema.parse(input.product);
+  const action = current.action === "invalid" ? inferPreviewAction(current.existingProduct) : current.action;
+  const updatedRows = await db.update(productImportPreviewItems).set({
+    productId: product.id,
+    product,
+    action,
+    warnings: input.warnings ?? current.warnings,
+    diff: diffPreviewProduct(current.existingProduct, product)
+  }).where(and(eq(productImportPreviewItems.id, current.id), eq(productImportPreviewItems.jobId, job.id))).returning();
+  return requireRow(updatedRows[0], "preview_item_not_found", "导入预览项不存在");
+}
+
+function inferPreviewAction(existingProduct: Record<string, unknown> | null): "create" | "update" {
+  return existingProduct === null ? "create" : "update";
+}
+
+function diffPreviewProduct(existingProduct: Record<string, unknown> | null, product: z.infer<typeof productInputSchema>) {
+  if (existingProduct === null) return {};
+  const fields: Array<keyof z.infer<typeof productInputSchema>> = [
+    "category",
+    "name",
+    "spec",
+    "description",
+    "price",
+    "stock",
+    "status",
+    "sortOrder"
+  ];
+  const diff: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (existingProduct[field] !== product[field]) diff[field] = { before: existingProduct[field], after: product[field] };
+  }
+  return diff;
+}
+
 async function getProductById(db: AppDatabase, tenantId: string, id: string) {
-  const rows = await db.select().from(products).where(and(eq(products.tenantId, tenantId), eq(products.id, id))).limit(1);
+  const rows = await db.select().from(products)
+    .where(and(eq(products.tenantId, tenantId), eq(products.id, id))).limit(1);
   return requireRow(rows[0], "product_not_found", "商品不存在");
 }
 
@@ -437,6 +911,32 @@ function mapJob(row: typeof productImportJobs.$inferSelect) {
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+function mapSnapshotSession(
+  row: typeof productImportSnapshotSessions.$inferSelect,
+  uploadToken?: string,
+  uploads: Array<Record<string, unknown>> = []
+) {
+  const uploadCode = uploadToken === undefined ? null : `${row.id}.${uploadToken}`;
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    kind: row.kind,
+    status: row.status,
+    uploadToken: uploadToken ?? null,
+    uploadCode,
+    uploadUrl: uploadToken === undefined
+      ? null
+      : `/api/admin/product-import/snapshot-sessions/${encodeURIComponent(row.id)}/upload`,
+    jobId: row.jobId,
+    lastError: row.lastError,
+    metadata: row.metadata,
+    uploads,
+    expiresAt: row.expiresAt.toISOString(),
+    usedAt: row.usedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString()
   };
 }
 

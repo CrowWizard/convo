@@ -27,22 +27,22 @@ export const navGroups: NavGroup[] = [
     id: "runtime",
     label: "运行态",
     items: [
-      { id: "overview", label: "Overview", to: "/", icon: LayoutDashboard, description: "健康与运行指标" },
+      { id: "overview", label: "概览", to: "/", icon: LayoutDashboard, description: "健康与运行指标" },
       { id: "conversations", label: "会话与事件", to: "/conversations", icon: Activity, description: "只读会话回放" },
-      { id: "products", label: "Products", to: "/products", icon: PackageSearch, description: "商品目录与 URL 导入" }
+      { id: "products", label: "商品列表", to: "/products", icon: PackageSearch, description: "商品目录与链接导入" }
     ]
   },
   {
     id: "engine",
     label: "引擎配置",
     items: [
-      { id: "flows", label: "Flows", to: "/flows", icon: Workflow, description: "Flow DSL 列表 / 编辑 / 发布" },
+      { id: "flows", label: "流程", to: "/flows", icon: Workflow, description: "流程 DSL 列表 / 编辑 / 发布" },
       { id: "business-context", label: "业务上下文", to: "/business-context", icon: FileText, description: "租户业务说明与意图识别背景" },
-      { id: "intents", label: "Intents", to: "/intents", icon: Route, description: "意图路由与 Adapter 试运行", roles: ["platform_admin"] },
-      { id: "tools", label: "Tools", to: "/tools", icon: Wrench, description: "Tool 列表与试运行" },
-      { id: "providers-llm", label: "LLM Slot Provider", to: "/providers/llm", icon: Cpu, description: "槽位提取配置", roles: ["platform_admin"] },
-      { id: "providers-knowledge", label: "Knowledge Provider", to: "/providers/knowledge", icon: BookOpen, description: "检索配置", roles: ["platform_admin"] },
-      { id: "channels", label: "Channels", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置" }
+      { id: "intents", label: "意图", to: "/intents", icon: Route, description: "意图路由与适配器试运行", roles: ["platform_admin"] },
+      { id: "tools", label: "工具", to: "/tools", icon: Wrench, description: "工具列表与试运行" },
+      { id: "providers-llm", label: "槽位提取服务", to: "/providers/llm", icon: Cpu, description: "槽位提取配置", roles: ["platform_admin"] },
+      { id: "providers-knowledge", label: "知识检索服务", to: "/providers/knowledge", icon: BookOpen, description: "检索配置", roles: ["platform_admin"] },
+      { id: "channels", label: "渠道", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置" }
     ]
   },
   {

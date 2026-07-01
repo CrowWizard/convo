@@ -13,7 +13,8 @@ import {
   conversationEventSchema, conversationSummarySchema,
   productApplyResultSchema, productImportCapabilitySchema, productImportJobSchema,
   productImportPreviewItemSchema, productImportSourceInputSchema, productImportSourceSchema,
-  productSchema, productUpdateInputSchema,
+  productImportPreviewUpdateInputSchema,
+  productImportSnapshotSessionSchema, productSchema, productUpdateInputSchema,
   channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
@@ -22,7 +23,8 @@ import {
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
   type TenantSummary, type TenantDetail, type TenantTestResult, type TenantBusinessContextInput,
   type ConversationSummary, type ConversationEvent,
-  type Product, type ProductImportJob, type ProductImportSourceInput, type ProductUpdateInput,
+  type Product, type ProductImportJob, type ProductImportSnapshotSession,
+  type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
   type ChannelConfig, type ChannelSaveInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput
 } from "./contracts";
@@ -150,12 +152,28 @@ export const adminEndpoints = {
     api.get(withTenant("/product-import/sources", tenantId), optionalArray(z.array(productImportSourceSchema)), signal),
   runProductImport: (input: ProductImportSourceInput, tenantId?: string) =>
     api.post(withTenant("/product-import/run", tenantId), productImportJobSchema, productImportSourceInputSchema.parse(input)),
+  createProductImportSnapshotSession: (input: { expiresInMinutes?: number }, tenantId?: string) =>
+    api.post(withTenant("/product-import/snapshot-sessions", tenantId), productImportSnapshotSessionSchema, input),
+  listProductImportSnapshotSessions: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(
+      withTenant("/product-import/snapshot-sessions", tenantId),
+      optionalArray(z.array(productImportSnapshotSessionSchema)),
+      signal
+    ),
+  cancelProductImportSnapshotSession: (id: string) =>
+    api.post(`/product-import/snapshot-sessions/${encodeURIComponent(id)}/cancel`, productImportSnapshotSessionSchema),
   listProductImportJobs: (tenantId?: string, signal?: AbortSignal) =>
     api.get(withTenant("/product-import/jobs", tenantId), optionalArray(z.array(productImportJobSchema)), signal),
   getProductImportJob: (id: string, signal?: AbortSignal) =>
     api.get(`/product-import/jobs/${encodeURIComponent(id)}`, productImportJobSchema, signal),
   getProductImportPreview: (id: string, signal?: AbortSignal) =>
     api.get(`/product-import/jobs/${encodeURIComponent(id)}/preview`, optionalArray(z.array(productImportPreviewItemSchema)), signal),
+  updateProductImportPreviewItem: (jobId: string, previewItemId: string, input: { product: ProductImportPreviewItem["product"]; warnings?: string[] }) =>
+    api.put(
+      `/product-import/jobs/${encodeURIComponent(jobId)}/preview/${encodeURIComponent(previewItemId)}`,
+      productImportPreviewItemSchema,
+      productImportPreviewUpdateInputSchema.parse(input)
+    ),
   applyProductImportJob: (id: string) =>
     api.post(`/product-import/jobs/${encodeURIComponent(id)}/apply`, productApplyResultSchema),
   cancelProductImportJob: (id: string) =>
@@ -180,6 +198,6 @@ export type {
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult,
   ConversationSummary, ConversationEvent,
-  Product, ProductImportJob, ChannelConfig,
+  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig,
   HealthStatus, Overview
 };

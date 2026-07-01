@@ -24,20 +24,45 @@ export function ProductsPage() {
   return (
     <>
       <PageHeader
-        title="Products"
-        description="商品目录维护，支持搜索、手动 inactive 和 manual lock。"
-        actions={<Link to="/products/import" className={buttonClasses("primary", "sm")}><Plus size={14} /> URL 导入</Link>}
+        title="商品列表"
+        description="商品目录维护，支持搜索、下架和手动锁定。"
+        actions={
+          <Link to="/products/import" className={buttonClasses("primary", "sm")}>
+            <Plus size={14} /> 导入
+          </Link>
+        }
       />
       <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center">
-        <Input value={q} onChange={(event) => setQ(event.target.value)} placeholder="搜索商品名、规格或描述" className="md:max-w-xs" />
-        <select value={status} onChange={(event) => setStatus(event.target.value)} className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm">
+        <Input
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          placeholder="搜索商品名、规格或描述"
+          className="md:max-w-xs"
+        />
+        <select
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+          className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm"
+        >
           <option value="">全部状态</option>
-          <option value="active">active</option>
-          <option value="inactive">inactive</option>
+          <option value="active">上架</option>
+          <option value="inactive">下架</option>
         </select>
       </div>
-      <AsyncBoundary loading={loading} error={error} data={data} onRetry={reload} isEmpty={(rows) => rows.length === 0}
-        empty={<EmptyState title="暂无商品" hint="通过 URL 导入任务生成商品，或等待租户商品数据写入。" icon={<PackageSearch size={22} />} />}>
+      <AsyncBoundary
+        loading={loading}
+        error={error}
+        data={data}
+        onRetry={reload}
+        isEmpty={(rows) => rows.length === 0}
+        empty={
+          <EmptyState
+            title="暂无商品"
+            hint="通过链接导入任务生成商品，或等待租户商品数据写入。"
+            icon={<PackageSearch size={22} />}
+          />
+        }
+      >
         {(rows) => (
           <Card className="mt-5 p-0">
             <TableContainer>
@@ -56,20 +81,47 @@ export function ProductsPage() {
                 {rows.map((product) => (
                   <TableRow key={product.id}>
                     <TableCell>
-                      <Link to={`/products/${encodeURIComponent(product.id)}`} className="font-medium hover:underline">{product.name}</Link>
+                      <Link to={`/products/${encodeURIComponent(product.id)}`} className="font-medium hover:underline">
+                        {product.name}
+                      </Link>
                       <div className="text-xs text-muted-foreground font-mono">{product.id} · {product.spec}</div>
                     </TableCell>
                     <TableCell>{product.category}</TableCell>
                     <TableCell>{product.price || "-"}</TableCell>
                     <TableCell>{product.stock || "-"}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{String(product.attributes.sourcePlatform ?? "manual")}</TableCell>
-                    <TableCell><Badge variant={product.status === "active" ? "success" : "outline"}>{product.status}</Badge></TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {String(product.attributes.sourcePlatform ?? "manual")}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={product.status === "active" ? "success" : "outline"}>
+                        {productStatusLabel(product.status)}
+                      </Badge>
+                    </TableCell>
                     <TableCell>
                       <div className="flex gap-2">
-                        <Button size="sm" onClick={() => adminEndpoints.inactiveProduct(product.id, activeTenantId).then(reload)}>inactive</Button>
+                        <Button
+                          size="sm"
+                          onClick={() => adminEndpoints.inactiveProduct(product.id, activeTenantId).then(reload)}
+                        >
+                          下架
+                        </Button>
                         {product.attributes.manualLock === true
-                          ? <Button size="sm" onClick={() => adminEndpoints.unlockProduct(product.id, activeTenantId).then(reload)}>unlock</Button>
-                          : <Button size="sm" onClick={() => adminEndpoints.lockProduct(product.id, activeTenantId).then(reload)}>lock</Button>}
+                          ? (
+                            <Button
+                              size="sm"
+                              onClick={() => adminEndpoints.unlockProduct(product.id, activeTenantId).then(reload)}
+                            >
+                              解除锁定
+                            </Button>
+                          )
+                          : (
+                            <Button
+                              size="sm"
+                              onClick={() => adminEndpoints.lockProduct(product.id, activeTenantId).then(reload)}
+                            >
+                              手动锁定
+                            </Button>
+                          )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -81,4 +133,12 @@ export function ProductsPage() {
       </AsyncBoundary>
     </>
   );
+}
+
+function productStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    active: "上架",
+    inactive: "下架"
+  };
+  return labels[status] ?? status;
 }

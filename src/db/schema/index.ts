@@ -11,6 +11,8 @@ export { products } from "./products.js";
 export { productImportSources } from "./product-import-sources.js";
 export { productImportJobs } from "./product-import-jobs.js";
 export { productImportPreviewItems } from "./product-import-preview-items.js";
+export { productImportSnapshotSessions } from "./product-import-snapshot-sessions.js";
+export { productImportSnapshotUploads } from "./product-import-snapshot-uploads.js";
 export { adminAccounts } from "./admin-accounts.js";
 export { adminSessions } from "./admin-sessions.js";
 export { tenantProviderConfigs } from "./tenant-provider-configs.js";

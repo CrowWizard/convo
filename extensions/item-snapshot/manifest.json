@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "item-snapshot",
+  "version": "0.1.0",
+  "description": "Capture an item page snapshot and upload it to Convo product import.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://item.taobao.com/*",
+    "https://detail.tmall.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "item-snapshot",
+    "default_popup": "popup.html"
+  }
+}

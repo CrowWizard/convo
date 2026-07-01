@@ -203,6 +203,31 @@ async function createTables() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS product_import_snapshot_sessions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        kind TEXT NOT NULL DEFAULT 'taobao' CHECK (kind IN ('taobao')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'uploaded', 'expired', 'failed')),
+        token_hash TEXT NOT NULL,
+        job_id UUID REFERENCES product_import_jobs(id) ON DELETE SET NULL,
+        last_error TEXT,
+        metadata JSONB NOT NULL DEFAULT '{}',
+        created_by UUID REFERENCES admin_accounts(id),
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS product_import_snapshot_uploads (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id UUID NOT NULL REFERENCES product_import_snapshot_sessions(id) ON DELETE CASCADE,
+        job_id UUID NOT NULL REFERENCES product_import_jobs(id) ON DELETE CASCADE,
+        source_url TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS tenant_provider_configs (
         tenant_id TEXT NOT NULL REFERENCES tenants(id),
         kind TEXT NOT NULL CHECK (kind IN ('llm', 'knowledge', 'intent')),
@@ -238,6 +263,28 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_product_import_jobs_source ON product_import_jobs(source_id);
       CREATE INDEX IF NOT EXISTS idx_product_import_preview_job_action ON product_import_preview_items(job_id, action);
       CREATE INDEX IF NOT EXISTS idx_product_import_preview_tenant_product ON product_import_preview_items(tenant_id, product_id);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_tenant_created
+        ON product_import_snapshot_sessions(tenant_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_token ON product_import_snapshot_sessions(token_hash);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_job ON product_import_snapshot_sessions(job_id);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_session_created
+        ON product_import_snapshot_uploads(session_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_job ON product_import_snapshot_uploads(job_id);
+
+      INSERT INTO product_import_snapshot_uploads (session_id, job_id, source_url, title, created_at)
+      SELECT
+        id,
+        job_id,
+        COALESCE(metadata->>'sourceUrl', ''),
+        COALESCE(metadata->>'title', ''),
+        COALESCE(used_at, updated_at, created_at)
+      FROM product_import_snapshot_sessions existing_session
+      WHERE job_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM product_import_snapshot_uploads existing_upload
+          WHERE existing_upload.session_id = existing_session.id
+            AND existing_upload.job_id = existing_session.job_id
+        );
       CREATE INDEX IF NOT EXISTS idx_admin_sessions_account_expires ON admin_sessions(account_id, expires_at);
       CREATE INDEX IF NOT EXISTS idx_conversations_tenant_updated ON conversations(tenant_id, updated_at);
       CREATE INDEX IF NOT EXISTS idx_conversation_events_tenant_created ON conversation_events(tenant_id, created_at);

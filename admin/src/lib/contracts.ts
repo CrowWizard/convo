@@ -408,6 +408,38 @@ export const productImportJobSchema = z.object({
   updatedAt: z.string()
 });
 
+export const productImportSnapshotSessionSchema = z.object({
+  id: z.string(),
+  tenantId: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  uploadToken: z.string().nullable(),
+  uploadCode: z.string().nullable(),
+  uploadUrl: z.string().nullable(),
+  jobId: z.string().nullable(),
+  lastError: z.string().nullable(),
+  metadata: z.record(z.unknown()),
+  uploads: z.array(z.object({
+    id: z.string(),
+    jobId: z.string(),
+    sourceUrl: z.string(),
+    title: z.string(),
+    createdAt: z.string(),
+    preview: z.array(z.object({
+      id: z.string(),
+      productId: z.string(),
+      action: z.string(),
+      confidence: z.string(),
+      productName: z.string(),
+      spec: z.string(),
+      warnings: z.array(z.string())
+    }))
+  })),
+  expiresAt: z.string(),
+  usedAt: z.string().nullable(),
+  createdAt: z.string()
+});
+
 export const productInputSchema = z.object({
   id: z.string(),
   category: z.string(),
@@ -421,6 +453,34 @@ export const productInputSchema = z.object({
   attributes: z.record(z.unknown())
 });
 
+export const productFactSchema = z.object({
+  key: z.string(),
+  value: z.string(),
+  source: z.enum(["structured", "dom", "derived", "manual"]),
+  confidence: z.enum(["high", "medium", "low"]),
+  answerable: z.boolean(),
+  status: z.enum(["approved", "needs_review", "rejected"]),
+  reason: z.string().optional(),
+  originalValue: z.string().optional(),
+  updatedAt: z.string().optional(),
+  updatedBy: z.string().optional()
+});
+
+export const productSkuDetailSchema = z.object({
+  skuId: z.string(),
+  propPath: z.string(),
+  options: z.array(z.object({ pid: z.string(), name: z.string(), vid: z.string(), value: z.string() })),
+  price: z.string().optional(),
+  priceTitle: z.string().optional(),
+  promotionPrice: z.string().optional(),
+  promotionPriceTitle: z.string().optional(),
+  quantity: z.number().optional(),
+  quantityText: z.string().optional(),
+  available: z.boolean(),
+  logisticsTime: z.string().optional(),
+  note: z.string().optional()
+});
+
 export const productSchema = productInputSchema.extend({
   tenantId: z.string(),
   createdAt: z.string(),
@@ -428,6 +488,11 @@ export const productSchema = productInputSchema.extend({
 });
 
 export const productUpdateInputSchema = productInputSchema.omit({ id: true }).partial();
+
+export const productImportPreviewUpdateInputSchema = z.object({
+  product: productInputSchema,
+  warnings: z.array(z.string()).optional()
+});
 
 export const productImportPreviewItemSchema = z.object({
   id: z.string(),
@@ -450,9 +515,12 @@ export type ProductImportCapability = z.infer<typeof productImportCapabilitySche
 export type ProductImportSourceInput = z.infer<typeof productImportSourceInputSchema>;
 export type ProductImportSource = z.infer<typeof productImportSourceSchema>;
 export type ProductImportJob = z.infer<typeof productImportJobSchema>;
+export type ProductImportSnapshotSession = z.infer<typeof productImportSnapshotSessionSchema>;
 export type ProductImportPreviewItem = z.infer<typeof productImportPreviewItemSchema>;
 export type Product = z.infer<typeof productSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateInputSchema>;
+export type ProductFact = z.infer<typeof productFactSchema>;
+export type ProductSkuDetail = z.infer<typeof productSkuDetailSchema>;
 
 /* -------------------------------- channels --------------------------------- */
 

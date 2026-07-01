@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc -p tsconfig.json",
+    "extension:item-snapshot:build": "node scripts/build-item-snapshot.mjs",
     "start": "node dist/src/server.js",
     "test": "vitest",
     "test:run": "vitest run",
@@ -30,6 +31,7 @@
     "drizzle-orm": "^0.38.4",
     "fastify": "^5.2.1",
     "ioredis": "^5.4.2",
+    "patchright": "^1.61.0",
     "postgres": "^3.4.5",
     "yaml": "^2.6.1",
     "zod": "^3.24.1"
@@ -37,7 +39,6 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "drizzle-kit": "^0.30.1",
-    "patchright": "^1.61.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

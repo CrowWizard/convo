@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>item-snapshot</title>
+    <style>
+      body { width: 360px; margin: 0; padding: 14px; font: 13px/1.5 system-ui, sans-serif; color: #111827; }
+      label { display: block; margin-top: 10px; font-weight: 600; }
+      input { box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; }
+      button { margin-top: 12px; width: 100%; padding: 9px; border: 0; border-radius: 8px; background: #111827; color: white; cursor: pointer; }
+      button.secondary { margin-top: 8px; border: 1px solid #d1d5db; background: white; color: #111827; }
+      button:disabled { cursor: not-allowed; opacity: 0.6; }
+      .hint { margin-top: 8px; color: #6b7280; }
+      .status { margin-top: 10px; white-space: pre-wrap; word-break: break-word; }
+      .error { color: #b91c1c; }
+      .success { color: #047857; }
+    </style>
+  </head>
+  <body>
+    <strong>item-snapshot</strong>
+    <p class="hint">先在后台创建快照上传会话，再把一次性 Upload Code 填入插件。</p>
+    <label>Upload Code</label>
+    <input id="uploadCode" type="password" />
+    <button id="upload">采集当前页并上传</button>
+    <button id="debug" class="secondary">只采集并查看调试数据</button>
+    <div id="status" class="status hint">采集公开商品信息；不会采集 Cookie、页面存储、整页 HTML 或账号密码。</div>
+    <script src="config.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

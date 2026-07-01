@@ -144,6 +144,8 @@ function productNotFound(productId: string, tenantId: string): Record<string, un
 }
 
 function formatProductSummary(p: ProductEntry): Record<string, unknown> {
+  const facts = getAnswerableFacts(p.attributes);
+  const skuDetails = getAvailableSkuDetails(p.attributes);
   return {
     id: p.id,
     name: p.name,
@@ -152,23 +154,29 @@ function formatProductSummary(p: ProductEntry): Record<string, unknown> {
     price: p.price,
     stock: p.stock,
     description: p.description,
-    ...p.attributes,
+    facts,
+    skuDetails,
   };
 }
 
-const defaultTemplate = "{{index}}. {{name}}\n规格：{{spec}}\n价格：{{price}}\n库存：{{stock}}{{#description}}\n说明：{{description}}{{/description}}";
+const defaultTemplate = "{{index}}. {{name}}\n规格：{{spec}}\n价格：{{price}}\n库存：{{stock}}{{#description}}\n说明：{{description}}{{/description}}{{#factsText}}\n可回复信息：{{factsText}}{{/factsText}}{{#skuText}}\n可售 SKU：{{skuText}}{{/skuText}}";
 
 function renderTemplate(template: string, data: Record<string, unknown>): string {
+  const renderedData = {
+    ...data,
+    factsText: renderFacts(data.facts),
+    skuText: renderSkuDetails(data.skuDetails)
+  };
   let result = template;
 
   result = result.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    const value = data[key];
+    const value = renderedData[key as keyof typeof renderedData];
     return value !== undefined && value !== null ? String(value) : "";
   });
 
   const conditionalRegex = /\{\{#(\w+)\}\}(.*?)\{\{\/\1\}\}/g;
   result = result.replace(conditionalRegex, (_, key, content) => {
-    const value = data[key];
+    const value = renderedData[key as keyof typeof renderedData];
     if (value !== undefined && value !== null && String(value).length > 0) {
       return content;
     }
@@ -176,4 +184,66 @@ function renderTemplate(template: string, data: Record<string, unknown>): string
   });
 
   return result.replace(/\s{2,}/g, " ").trim();
+}
+
+function getAnswerableFacts(attributes: Record<string, unknown>): Array<{ key: string; value: string }> {
+  const facts = Array.isArray(attributes.facts) ? attributes.facts : [];
+  return facts
+    .map(toRecord)
+    .filter((fact) => fact.answerable === true && fact.status === "approved")
+    .filter((fact) => !isUnsafeFact(fact))
+    .map((fact) => ({ key: String(fact.key ?? ""), value: String(fact.value ?? "") }))
+    .filter((fact) => fact.key.length > 0 && fact.value.length > 0);
+}
+
+function getAvailableSkuDetails(attributes: Record<string, unknown>): Array<Record<string, unknown>> {
+  const details = Array.isArray(attributes.skuDetails) ? attributes.skuDetails : [];
+  return details.map(toRecord).filter(isAvailableSku);
+}
+
+function renderFacts(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map(toRecord)
+    .map((fact) => `${String(fact.key ?? "")}: ${String(fact.value ?? "")}`)
+    .filter((text) => !/^:\s*$/.test(text))
+    .slice(0, 12)
+    .join("；");
+}
+
+function renderSkuDetails(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map(toRecord)
+    .map((detail) => {
+      const options = Array.isArray(detail.options)
+        ? detail.options.map(toRecord).map((option) => String(option.value ?? "")).filter(Boolean).join("/")
+        : String(detail.skuId ?? "");
+      const price = String(detail.promotionPrice || detail.price || "");
+      const stock = detail.quantity !== undefined ? `${String(detail.quantity)}件` : String(detail.quantityText ?? "有货");
+      return `${options}${price ? ` ${price}` : ""} ${stock}`.trim();
+    })
+    .filter((text) => text.length > 0)
+    .slice(0, 8)
+    .join("；");
+}
+
+function toRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function isUnsafeFact(fact: Record<string, unknown>): boolean {
+  const key = String(fact.key ?? "");
+  const value = String(fact.value ?? "");
+  const text = `${key} ${value}`;
+  if (value.length < 2) return true;
+  if (/^(参数信息|图文详情|用户评价|商品详情|展开全部|查看全部|请选择)$/.test(value)) return true;
+  return /详见包装|见包装|以包装为准|咨询客服|以实物为准|随机|约|可能|预计/.test(value)
+    && /配料|食品添加剂|生产日期|保质期|认证|适用人群|过敏原|执行标准|许可证/.test(text);
+}
+
+function isAvailableSku(detail: Record<string, unknown>): boolean {
+  if (detail.available !== true) return false;
+  if (detail.quantity === 0) return false;
+  return !/无货|缺货|售罄/.test(String(detail.quantityText ?? ""));
 }

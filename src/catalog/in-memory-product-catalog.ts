@@ -76,8 +76,7 @@ export class InMemoryProductCatalog implements ProductCatalog {
         }
       }
 
-      for (const value of Object.values(product.attributes)) {
-        if (typeof value !== "string") continue;
+      for (const value of this.getSafeAttributeValues(product.attributes)) {
         const normalizedAttr = value.toLowerCase().replace(/[\s.-]/g, "");
         if (normalizedAttr.includes(term) || term.includes(normalizedAttr)) {
           termScore = Math.max(termScore, 3);
@@ -98,5 +97,51 @@ export class InMemoryProductCatalog implements ProductCatalog {
     const value = record[field];
     if (typeof value === "string") return value;
     return undefined;
+  }
+
+  private getSafeAttributeValues(attributes: Record<string, unknown>): string[] {
+    const values: string[] = [];
+    const facts = Array.isArray(attributes.facts) ? attributes.facts : [];
+    for (const item of facts) {
+      const fact = this.toRecord(item);
+      if (fact.answerable !== true || fact.status !== "approved") continue;
+      if (this.isUnsafeFact(fact)) continue;
+      if (typeof fact.key === "string") values.push(fact.key);
+      if (typeof fact.value === "string") values.push(fact.value);
+    }
+
+    const skuDetails = Array.isArray(attributes.skuDetails) ? attributes.skuDetails : [];
+    for (const item of skuDetails) {
+      const sku = this.toRecord(item);
+      if (!this.isAvailableSku(sku)) continue;
+      if (typeof sku.skuId === "string") values.push(sku.skuId);
+      if (!Array.isArray(sku.options)) continue;
+      for (const option of sku.options) {
+        const optionRecord = this.toRecord(option);
+        if (typeof optionRecord.value === "string") values.push(optionRecord.value);
+      }
+    }
+
+    return values;
+  }
+
+  private toRecord(value: unknown): Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  }
+
+  private isUnsafeFact(fact: Record<string, unknown>): boolean {
+    const key = String(fact.key ?? "");
+    const value = String(fact.value ?? "");
+    const text = `${key} ${value}`;
+    if (value.length < 2) return true;
+    if (/^(参数信息|图文详情|用户评价|商品详情|展开全部|查看全部|请选择)$/.test(value)) return true;
+    return /详见包装|见包装|以包装为准|咨询客服|以实物为准|随机|约|可能|预计/.test(value)
+      && /配料|食品添加剂|生产日期|保质期|认证|适用人群|过敏原|执行标准|许可证/.test(text);
+  }
+
+  private isAvailableSku(sku: Record<string, unknown>): boolean {
+    if (sku.available !== true) return false;
+    if (sku.quantity === 0) return false;
+    return !/无货|缺货|售罄/.test(String(sku.quantityText ?? ""));
   }
 }

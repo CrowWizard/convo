@@ -111,4 +111,41 @@ describe("ToolExecutor", () => {
       productId: "missing-product"
     });
   });
+
+  it("only exposes approved safe facts and available sku details to product search", async () => {
+    const registry = new ToolRegistry();
+    const catalog = new InMemoryProductCatalog([
+      {
+        id: "milk-1",
+        tenantId: "tenant-a",
+        category: "food",
+        name: "乳玉皇妃 奶制品",
+        spec: "净含量 200g",
+        description: "",
+        price: "￥39.90",
+        stock: "1 款有货，1 款无货",
+        status: "active",
+        attributes: {
+          facts: [
+            { key: "品牌", value: "乳玉皇妃", answerable: true, status: "approved" },
+            { key: "配料表", value: "详见包装说明", answerable: true, status: "approved" }
+          ],
+          skuDetails: [
+            { skuId: "sku-ok", available: true, quantity: 2, options: [{ value: "原味" }], price: "￥39.90" },
+            { skuId: "sku-empty", available: true, quantity: 0, options: [{ value: "草莓味" }], price: "￥39.90" }
+          ]
+        }
+      }
+    ]);
+    for (const tool of createProductTools(catalog)) registry.register(tool);
+    const incoming = message("query", { tenantId: "tenant-a" });
+    const context = createRuntimeContext(incoming, createSessionState(incoming), { id: "user-1", tenantId: "tenant-a", profile: {} });
+    const executor = new ToolExecutor(registry);
+
+    const result = await executor.execute("searchProducts", { query: "乳玉皇妃" }, context) as Record<string, unknown>;
+    const results = result.results as Array<Record<string, unknown>>;
+
+    expect(results[0]?.facts).toEqual([{ key: "品牌", value: "乳玉皇妃" }]);
+    expect(results[0]?.skuDetails).toEqual([expect.objectContaining({ skuId: "sku-ok" })]);
+  });
 });
