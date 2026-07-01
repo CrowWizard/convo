@@ -193,8 +193,22 @@ function collectSnapshot(debug = false) {
   };
   const textFromPrice = (price) => {
     const record = toRecord(price);
-    const text = record.priceText || record.price || record.value || record.text || record.priceMoney;
+    const text = record.priceText
+      || record.price
+      || record.value
+      || record.text
+      || record.priceMoney
+      || record.cent
+      || record.priceCent
+      || record.priceTextList;
+    if (typeof record.cent === "number") return `￥${(record.cent / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}`;
+    if (typeof record.priceCent === "number") return `￥${(record.priceCent / 100).toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}`;
     return compact(Array.isArray(text) ? text.join("-") : text);
+  };
+  const numberFromStock = (value) => {
+    const text = compact(value);
+    const matched = /\d+/.exec(text);
+    return matched ? Number(matched[0]) : Number.NaN;
   };
   const readStructuredSku = (res) => {
     const skuBase = toRecord(res.skuBase);
@@ -224,19 +238,22 @@ function collectSnapshot(debug = false) {
       const skuId = compact(sku.skuId || sku.sku_id || sku.id);
       const propPath = compact(sku.propPath || sku.properties || "");
       const info = toRecord(sku2info[skuId]);
-      const quantity = Number(info.quantity ?? info.stock ?? info.inventory);
-      const quantityText = compact(info.quantityText || info.stockText || info.title || "");
+      const quantity = Number(info.quantity ?? info.stock ?? info.inventory ?? info.quantityText ?? info.stockText);
+      const fallbackQuantity = Number.isFinite(quantity) ? quantity : numberFromStock(info.quantityText || info.stockText || info.title);
+      const quantityText = compact(info.quantityText || info.stockText || info.title || info.stockDesc || "");
+      const price = textFromPrice(info.price || info.originPrice || info.originalPrice || info.reservePrice || info);
+      const promotionPrice = textFromPrice(info.promotionPrice || info.subPrice || info.finalPrice || info.activityPrice);
       return {
         skuId,
         propPath,
         options: propPath.split(";").map((part) => dimensionMap.get(part)).filter(Boolean),
-        price: textFromPrice(info.price || info.originPrice || info),
+        price,
         priceTitle: compact(toRecord(info.price).title || ""),
-        promotionPrice: textFromPrice(info.promotionPrice || info.subPrice || info.finalPrice),
+        promotionPrice,
         promotionPriceTitle: compact(toRecord(info.promotionPrice).title || ""),
-        quantity: Number.isFinite(quantity) ? quantity : undefined,
+        quantity: Number.isFinite(fallbackQuantity) ? fallbackQuantity : undefined,
         quantityText,
-        available: quantityText ? !/无货|缺货|售罄/.test(quantityText) : quantity > 0,
+        available: quantityText ? !/无货|缺货|已售罄|暂时售罄|卖光|下架/.test(quantityText) : fallbackQuantity > 0,
         logisticsTime: compact(info.logisticsTime || "")
       };
     }).filter((sku) => sku.skuId.length > 0);

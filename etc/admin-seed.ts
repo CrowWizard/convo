@@ -13,8 +13,8 @@ if (!email || !password) {
   process.exit(1);
 }
 
-if (password.length < 12) {
-  console.error("ADMIN_BOOTSTRAP_PASSWORD 至少需要 12 个字符");
+if (password.length < 8) {
+  console.error("ADMIN_BOOTSTRAP_PASSWORD 至少需要 8 个字符");
   process.exit(1);
 }
 

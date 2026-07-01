@@ -44,6 +44,7 @@ function renderSnapshot(snapshot) {
       ["可见文本长度", String(snapshot.visibleText?.length || 0)]
     ])),
     section("SKU / 规格选项", chips(snapshot.skuOptions || [], "未抽取到 SKU")),
+    section("SKU 明细", skuDetails(snapshot.skuDetails || [])),
     section("详情参数", attributes(snapshot.detailAttributes || {})),
     section("主图", imageGrid(snapshot.mainImages || [])),
     section("详情图", imageGrid(snapshot.descImages || [])),
@@ -93,6 +94,32 @@ function chips(values, emptyText) {
     wrap.append(item);
   }
   return wrap;
+}
+
+function skuDetails(values) {
+  if (values.length === 0) return text("未抽取到 SKU 价格库存明细。");
+  const table = document.createElement("table");
+  table.append(row(["skuId", "选项", "价格", "优惠价", "库存", "库存文案", "状态"], "th"));
+  for (const sku of values) {
+    table.append(row([
+      sku.skuId,
+      formatSkuOptions(sku.options || []),
+      sku.price || "-",
+      sku.promotionPrice || "-",
+      sku.quantity === undefined ? "-" : String(sku.quantity),
+      sku.quantityText || "-",
+      sku.available ? "可售" : "无货"
+    ], "td"));
+  }
+  return table;
+}
+
+function formatSkuOptions(values) {
+  const text = values
+    .map((item) => item && typeof item === "object" ? item.value || item.name || "" : "")
+    .filter(Boolean)
+    .join(" / ");
+  return text || "-";
 }
 
 function attributes(record) {

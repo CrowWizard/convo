@@ -142,6 +142,6 @@ export class InMemoryProductCatalog implements ProductCatalog {
   private isAvailableSku(sku: Record<string, unknown>): boolean {
     if (sku.available !== true) return false;
     if (sku.quantity === 0) return false;
-    return !/无货|缺货|售罄/.test(String(sku.quantityText ?? ""));
+    return !/无货|缺货|已售罄|暂时售罄|卖光|下架/.test(String(sku.quantityText ?? ""));
   }
 }

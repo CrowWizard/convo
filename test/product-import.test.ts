@@ -108,6 +108,65 @@ describe("Product import taobao helpers", () => {
     }));
   });
 
+  it("should aggregate price and stock from sku details", () => {
+    const result = buildTaobaoProductFromSnapshot({
+      url: "https://item.taobao.com/item.htm?id=976959689814",
+      siteType: "taobao",
+      itemId: "976959689814",
+      title: "HiMeter USB 电压电流表",
+      subtitle: "",
+      metaDescription: "",
+      priceText: "",
+      stockText: "",
+      skuOptions: [],
+      skuDimensions: [{
+        pid: "1627207",
+        name: "颜色分类",
+        values: [
+          { vid: "1", name: "PM101" },
+          { vid: "2", name: "PM101S" }
+        ]
+      }],
+      skuDetails: [
+        {
+          skuId: "sku-1",
+          propPath: "1627207:1",
+          options: [{ pid: "1627207", name: "颜色分类", vid: "1", value: "PM101" }],
+          price: "￥15",
+          promotionPrice: "￥12",
+          quantity: 0,
+          quantityText: "无货",
+          available: false
+        },
+        {
+          skuId: "sku-2",
+          propPath: "1627207:2",
+          options: [{ pid: "1627207", name: "颜色分类", vid: "2", value: "PM101S" }],
+          price: "￥79",
+          promotionPrice: "￥69",
+          quantity: 2,
+          quantityText: "即将售罄",
+          available: true
+        }
+      ],
+      facts: [],
+      rawStructuredHints: {},
+      detailAttributes: {},
+      mainImages: ["https://img.alicdn.com/main.jpg"],
+      descImages: [],
+      images: [],
+      visibleText: ""
+    }, "976959689814", "job-1", "tenant-1");
+
+    expect(result.product.price).toBe("￥12-69");
+    expect(result.product.stock).toBe("1 款有货，1 款无货");
+    expect(result.product.attributes.skuDetails).toContainEqual(expect.objectContaining({
+      skuId: "sku-1",
+      quantity: 0,
+      available: false
+    }));
+  });
+
   it("should mark incomplete taobao snapshot as low confidence", () => {
     const result = buildTaobaoProductFromSnapshot({
       url: "https://item.taobao.com/item.htm?id=123456",

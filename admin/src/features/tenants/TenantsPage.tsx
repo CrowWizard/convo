@@ -26,7 +26,7 @@ export function TenantsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>名称</TableHead>
-                    <TableHead>Slug</TableHead>
+                    <TableHead>唯一用户名</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead>绑定 Flow</TableHead>
                     <TableHead>创建时间</TableHead>

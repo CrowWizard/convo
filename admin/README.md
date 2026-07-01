@@ -47,7 +47,7 @@ pnpm --filter convo-admin build
 首次使用前先初始化平台管理员：
 
 ```bash
-ADMIN_BOOTSTRAP_EMAIL=admin@example.com ADMIN_BOOTSTRAP_PASSWORD='至少 12 位密码' pnpm admin:seed
+ADMIN_BOOTSTRAP_EMAIL=admin@example.com ADMIN_BOOTSTRAP_PASSWORD='至少 8 位密码' pnpm admin:seed
 ```
 
 登录页路径为 `/login`。后端使用 httpOnly Cookie + 服务端 session，前端不会保存 token。

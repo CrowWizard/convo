@@ -2,6 +2,7 @@ import { api } from "./api";
 import {
   authMeSchema, loginInputSchema, okSchema,
   adminAccountCreateInputSchema, adminAccountResetPasswordInputSchema, adminAccountSchema,
+  adminAccountUpdateInputSchema,
   flowCreateInputSchema, flowDetailSchema, flowDefinitionSummarySchema, flowSaveInputSchema,
   flowRevertInputSchema, flowValidateInputSchema, flowValidationResultSchema,
   intentRecognizeInputSchema, intentRecognizeResultSchema, intentRoutingSchema,
@@ -26,7 +27,8 @@ import {
   type Product, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
   type ChannelConfig, type ChannelSaveInput,
-  type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput
+  type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
+  type AdminAccountUpdateInput
 } from "./contracts";
 import { z } from "zod";
 
@@ -54,6 +56,8 @@ export const adminEndpoints = {
     api.get(withTenant("/accounts", tenantId), optionalArray(z.array(adminAccountSchema)), signal),
   createAccount: (input: AdminAccountCreateInput) =>
     api.post("/accounts", adminAccountSchema, adminAccountCreateInputSchema.parse(input)),
+  updateAccount: (id: string, input: AdminAccountUpdateInput) =>
+    api.put(`/accounts/${encodeURIComponent(id)}`, adminAccountSchema, adminAccountUpdateInputSchema.parse(input)),
   resetAccountPassword: (id: string, password: string) =>
     api.post(`/accounts/${encodeURIComponent(id)}/reset-password`, okSchema, adminAccountResetPasswordInputSchema.parse({ password })),
 

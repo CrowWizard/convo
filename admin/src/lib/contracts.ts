@@ -71,18 +71,26 @@ export const adminAccountSchema = adminAccountMeSchema;
 
 export const adminAccountCreateInputSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(12),
+  password: z.string().min(8),
   role: z.enum(["platform_admin", "tenant_admin"]),
   tenantId: z.string().min(1).nullable().optional(),
   status: z.enum(["active", "disabled"]).default("active"),
   displayName: z.string().default("")
 });
 
-export const adminAccountResetPasswordInputSchema = z.object({ password: z.string().min(12) });
+export const adminAccountUpdateInputSchema = z.object({
+  role: z.enum(["platform_admin", "tenant_admin"]).optional(),
+  tenantId: z.string().min(1).nullable().optional(),
+  status: z.enum(["active", "disabled"]).optional(),
+  displayName: z.string().optional()
+});
+
+export const adminAccountResetPasswordInputSchema = z.object({ password: z.string().min(8) });
 
 export type AdminAccountMe = z.infer<typeof adminAccountMeSchema>;
 export type AdminAccount = z.infer<typeof adminAccountSchema>;
 export type AdminAccountCreateInput = z.infer<typeof adminAccountCreateInputSchema>;
+export type AdminAccountUpdateInput = z.infer<typeof adminAccountUpdateInputSchema>;
 export type LoginInput = z.infer<typeof loginInputSchema>;
 export type AuthMe = z.infer<typeof authMeSchema>;
 

@@ -245,5 +245,5 @@ function isUnsafeFact(fact: Record<string, unknown>): boolean {
 function isAvailableSku(detail: Record<string, unknown>): boolean {
   if (detail.available !== true) return false;
   if (detail.quantity === 0) return false;
-  return !/无货|缺货|售罄/.test(String(detail.quantityText ?? ""));
+  return !/无货|缺货|已售罄|暂时售罄|卖光|下架/.test(String(detail.quantityText ?? ""));
 }

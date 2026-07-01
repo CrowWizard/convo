@@ -31,7 +31,7 @@ const loginInputSchema = z.object({
 
 const accountCreateInputSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(12),
+  password: z.string().min(8),
   role: z.enum(["platform_admin", "tenant_admin"]),
   tenantId: z.string().min(1).nullable().optional(),
   status: z.enum(["active", "disabled"]).default("active"),
@@ -45,8 +45,8 @@ const accountUpdateInputSchema = z.object({
   displayName: z.string().optional()
 }).strict();
 
-const resetPasswordInputSchema = z.object({ password: z.string().min(12) }).strict();
-const changePasswordInputSchema = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(12) }).strict();
+const resetPasswordInputSchema = z.object({ password: z.string().min(8) }).strict();
+const changePasswordInputSchema = z.object({ oldPassword: z.string().min(1), newPassword: z.string().min(8) }).strict();
 
 const tenantSaveInputSchema = z.object({
   name: z.string().min(1),
@@ -248,6 +248,9 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const input = parseBody(accountCreateInputSchema, request.body);
     validateAccountRoleTenant(input.role, input.tenantId ?? null);
     if (input.tenantId !== undefined && input.tenantId !== null) await assertTenantExists(db, input.tenantId);
+    if (input.role === "tenant_admin" && input.tenantId !== undefined && input.tenantId !== null) {
+      await assertSingleTenantAdmin(db, input.tenantId);
+    }
 
     const passwordHash = await bcrypt.hash(input.password, 12);
     const rows = await db.insert(adminAccounts).values({
@@ -928,6 +931,16 @@ async function resolveTenantScope(
 async function assertTenantExists(db: AppDatabase, tenantId: string): Promise<void> {
   const rows = await db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
   if (rows[0] === undefined) throw new HttpError(404, "tenant_not_found", "租户不存在");
+}
+
+async function assertSingleTenantAdmin(db: AppDatabase, tenantId: string): Promise<void> {
+  const rows = await db.select({ id: adminAccounts.id }).from(adminAccounts).where(and(
+    eq(adminAccounts.tenantId, tenantId),
+    eq(adminAccounts.role, "tenant_admin")
+  )).limit(1);
+  if (rows[0] !== undefined) {
+    throw new HttpError(409, "tenant_admin_exists", "当前租户已存在登录账号，暂时只允许生成一个");
+  }
 }
 
 function validateAccountRoleTenant(role: string, tenantId: string | null): void {

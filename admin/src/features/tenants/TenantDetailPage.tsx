@@ -12,7 +12,7 @@ import { Select } from "@/components/ui/select";
 import { JsonView } from "@/components/code-editor";
 import { TestResultCard } from "@/components/test-result";
 import { ArrowLeft, Save, PlayCircle, Trash2, Plus } from "lucide-react";
-import type { TenantTestResult } from "@/lib/contracts";
+import type { AdminAccount, TenantTestResult } from "@/lib/contracts";
 import { useAuth } from "@/lib/auth";
 
 export function TenantDetailPage() {
@@ -34,7 +34,7 @@ function CreateTenantView({ onCreated }: { onCreated: (id: string) => void }) {
         <CardHeader><CardTitle>基础信息</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
           <FieldGroup label="名称"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="客户 A" /></FieldGroup>
-          <FieldGroup label="Slug" helper="租户的机器 ID，创建后作为 tenantId 使用。建议小写英文、数字和短横线，例如 customer-a。">
+          <FieldGroup label="唯一用户名" helper="租户的机器 ID，创建后作为 tenantId 使用。建议小写英文、数字和短横线，例如 customer-a。">
             <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="customer-a" />
           </FieldGroup>
           {create.error ? <p className="text-destructive text-xs">{create.error.message}</p> : null}
@@ -74,13 +74,25 @@ function TenantEditView({ id }: { id: string }) {
       <AsyncBoundary loading={loading} error={error} data={detail} onRetry={reload}>
         {(t) => (
           <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <Card>
-              <CardHeader><CardTitle>基础信息</CardTitle><CardDescription>普通租户只需要维护名称和状态。Slug 是创建时确定的租户 ID。</CardDescription></CardHeader>
-              <CardContent>
+            <Card className="shadow-sm">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <CardTitle>基础信息</CardTitle>
+                    <CardDescription>维护租户名称、运行状态和系统识别名。</CardDescription>
+                  </div>
+                  <Badge variant={t.status === "active" ? "success" : t.status === "paused" ? "draft" : "destructive"}>{t.status}</Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-lg border border-border bg-muted/30 p-4">
+                  <div className="text-xs font-medium text-muted-foreground">Tenant ID</div>
+                  <div className="mt-1 break-all font-mono text-sm text-foreground">{t.id}</div>
+                  <p className="mt-2 text-xs text-muted-foreground">唯一用户名创建后固定，用于运行时数据隔离和 API 查询。</p>
+                </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <FieldGroup label="名称"><Input value={t.name} onChange={(e) => setDetail({ ...t, name: e.target.value })} /></FieldGroup>
-                  <FieldGroup label="Slug / Tenant ID" helper="当前版本不支持重命名租户 ID。">
-                    <Input value={t.id} disabled className="font-mono text-xs" />
+                  <FieldGroup label="租户名称">
+                    <Input value={t.name} onChange={(e) => setDetail({ ...t, name: e.target.value })} />
                   </FieldGroup>
                   <FieldGroup label="状态">
                     <Select value={t.status} onChange={(e) => setDetail({ ...t, status: e.target.value as TenantDetail["status"] })}>
@@ -113,7 +125,7 @@ function TenantEditView({ id }: { id: string }) {
               </CardContent>
             </Card>
 
-            {account?.role === "platform_admin" ? <TenantAccountsCard tenantId={t.id} /> : null}
+            {account?.role === "platform_admin" ? <TenantAccountsCard tenantId={t.id} tenantName={t.name} /> : null}
 
             <Card className="lg:col-span-2">
               <CardHeader>
@@ -181,36 +193,43 @@ function TenantEditView({ id }: { id: string }) {
   );
 }
 
-function TenantAccountsCard({ tenantId }: { tenantId: string }) {
+function TenantAccountsCard({ tenantId, tenantName }: { tenantId: string; tenantName: string }) {
   const accounts = useAsync((signal) => adminEndpoints.listAccounts(tenantId, signal), [tenantId]);
   const create = useMutation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(tenantName);
+  const accountRows = accounts.data ?? [];
+  const hasTenantAdmin = accountRows.some((row) => row.role === "tenant_admin");
+
+  useEffect(() => {
+    setDisplayName((current) => current.trim().length === 0 ? tenantName : current);
+  }, [tenantName]);
 
   const createAccount = async () => {
+    if (hasTenantAdmin) return;
     const result = await create.submit(() => adminEndpoints.createAccount({
       email,
       password,
       role: "tenant_admin",
       tenantId,
       status: "active",
-      displayName
+      displayName: displayName.trim() || tenantName
     }));
 
     if (result) {
       setEmail("");
       setPassword("");
-      setDisplayName("");
+      setDisplayName(tenantName);
       accounts.reload();
     }
   };
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="shadow-sm">
+      <CardHeader className="pb-3">
         <CardTitle>租户登录账号</CardTitle>
-        <CardDescription>创建绑定当前租户的租户管理员。登录后只能访问自己的租户。</CardDescription>
+        <CardDescription>绑定当前租户的后台登录凭据。租户管理员登录后只能访问自己的租户。</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <AsyncBoundary loading={accounts.loading} error={accounts.error} data={accounts.data} onRetry={accounts.reload}>
@@ -218,31 +237,68 @@ function TenantAccountsCard({ tenantId }: { tenantId: string }) {
             <div className="flex flex-col gap-2">
               {rows.length === 0 ? <p className="text-xs text-muted-foreground">暂无租户管理员账号。</p> : null}
               {rows.map((row) => (
-                <div key={row.id} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-                  <div>
-                    <div className="text-sm font-medium">{row.email}</div>
-                    <div className="text-xs text-muted-foreground">{row.displayName || "未设置显示名"}</div>
-                  </div>
-                  <Badge variant={row.status === "active" ? "success" : "outline"}>{row.status}</Badge>
-                </div>
+                <TenantAccountRow key={row.id} account={row} onSaved={accounts.reload} />
               ))}
             </div>
           )}
         </AsyncBoundary>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <FieldGroup label="登录邮箱"><Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@customer.com" /></FieldGroup>
-          <FieldGroup label="显示名"><Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="客户管理员" /></FieldGroup>
-          <FieldGroup label="初始密码" helper="至少 12 位。创建后让租户管理员首次登录后修改。">
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 12 位" />
-          </FieldGroup>
-        </div>
-
-        {create.error ? <p className="text-xs text-destructive">{create.error.message}</p> : null}
-        <Button variant="outline" size="sm" disabled={!email || password.length < 12 || create.submitting} onClick={createAccount}>
-          创建租户管理员
-        </Button>
+        {!hasTenantAdmin ? (
+          <div className="rounded-lg border border-border bg-muted/30 p-4">
+            <div className="mb-3">
+              <h3 className="text-sm font-medium">创建登录凭据</h3>
+              <p className="mt-1 text-xs text-muted-foreground">显示名默认使用租户名称，后续可在账号行内编辑。</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <FieldGroup label="登录邮箱"><Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@customer.com" /></FieldGroup>
+              <FieldGroup label="显示名"><Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder={tenantName} /></FieldGroup>
+              <FieldGroup label="初始密码" helper="至少 8 位。创建后让租户管理员首次登录后修改。">
+                <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 8 位" />
+              </FieldGroup>
+            </div>
+            {create.error ? <p className="mt-3 text-xs text-destructive">{create.error.message}</p> : null}
+            <Button className="mt-4" variant="primary" size="sm" disabled={!email || password.length < 8 || create.submitting} onClick={createAccount}>
+              创建租户管理员
+            </Button>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+function TenantAccountRow({ account, onSaved }: { account: AdminAccount; onSaved: () => void }) {
+  const [displayName, setDisplayName] = useState(account.displayName);
+  const save = useMutation<AdminAccount>();
+
+  useEffect(() => setDisplayName(account.displayName), [account.displayName]);
+
+  const saveDisplayName = async () => {
+    const result = await save.submit(() => adminEndpoints.updateAccount(account.id, { displayName }));
+    if (result) onSaved();
+  };
+
+  return (
+    <div className="rounded-lg border border-border bg-card p-4 shadow-sm">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">{account.email}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Badge variant={account.status === "active" ? "success" : "outline"}>{account.status}</Badge>
+            <span>{account.role}</span>
+          </div>
+        </div>
+        {save.result ? <Badge variant="success">已保存</Badge> : null}
+      </div>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+        <FieldGroup label="显示名">
+          <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="租户名称" />
+        </FieldGroup>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={save.submitting || displayName === account.displayName} onClick={saveDisplayName}>保存名称</Button>
+          {save.error ? <span className="text-xs text-destructive">{save.error.message}</span> : null}
+        </div>
+      </div>
+    </div>
   );
 }
