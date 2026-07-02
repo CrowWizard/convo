@@ -22,6 +22,11 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return undefined;
     return window.localStorage.getItem(TENANT_STORAGE_KEY) ?? undefined;
   });
+  const effectiveActiveTenantId = useMemo(() => {
+    if (account?.role === "tenant_admin") return account.tenantId ?? undefined;
+    if (activeTenantId === undefined) return undefined;
+    return tenants.some((tenant) => tenant.id === activeTenantId) ? activeTenantId : undefined;
+  }, [account?.role, account?.tenantId, activeTenantId, tenants]);
 
   useEffect(() => {
     if (account?.role === "tenant_admin") {
@@ -29,26 +34,30 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (activeTenantId && !tenants.some((tenant) => tenant.id === activeTenantId)) {
+    if (activeTenantId && tenants.length > 0 && !tenants.some((tenant) => tenant.id === activeTenantId)) {
       setActiveTenantId(defaultTenantId ?? undefined);
     }
   }, [account, activeTenantId, defaultTenantId, tenants]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (activeTenantId === undefined) {
+    if (effectiveActiveTenantId === undefined) {
       window.localStorage.removeItem(TENANT_STORAGE_KEY);
     } else {
-      window.localStorage.setItem(TENANT_STORAGE_KEY, activeTenantId);
+      window.localStorage.setItem(TENANT_STORAGE_KEY, effectiveActiveTenantId);
     }
-  }, [activeTenantId]);
+  }, [effectiveActiveTenantId]);
 
   const set = useCallback((id: string | undefined) => {
     if (account?.role === "tenant_admin") return;
+    if (id !== undefined && !tenants.some((tenant) => tenant.id === id)) return;
     setActiveTenantId(id);
-  }, [account?.role]);
+  }, [account?.role, tenants]);
 
-  const value = useMemo(() => ({ activeTenantId, setActiveTenantId: set }), [activeTenantId, set]);
+  const value = useMemo(
+    () => ({ activeTenantId: effectiveActiveTenantId, setActiveTenantId: set }),
+    [effectiveActiveTenantId, set]
+  );
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
 }
 

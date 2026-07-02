@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type IntentRouting } from "@/lib/endpoints";
-import { PageHeader } from "@/components/page";
+import { FieldGroup, PageHeader } from "@/components/page";
 import { AsyncBoundary, LoadingState } from "@/components/state-view";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -88,50 +88,79 @@ function IntentRulesCard({
   routing: IntentRouting;
   onRules: (rules: IntentRouting["rules"]) => void;
 }) {
+  const updateRule = (idx: number, patch: Partial<IntentRouting["rules"][number]>) => {
+    onRules(routing.rules.map((rule, current) => current === idx ? { ...rule, ...patch } : rule));
+  };
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>意图路由规则</CardTitle>
-        <CardDescription>每条规则由意图、Adapter、示例与可选 replyHint 组成</CardDescription>
+        <CardDescription>默认使用 Intento。每条规则建议只写一个业务意图，示例每行一条。</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2">
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
           {routing.rules.map((rule, idx) => (
-            <div key={rule.id} className="grid grid-cols-1 gap-3 rounded-md border border-border p-3 md:grid-cols-[160px_minmax(0,1fr)_140px_minmax(0,1fr)_40px]">
-              <Input
-                value={rule.intent}
-                onChange={(e) => onRules(routing.rules.map((r, i) => i === idx ? { ...r, intent: e.target.value } : r))}
-                placeholder="intent_code"
-              />
-              <Select
-                value={rule.adapter}
-                onChange={(e) => onRules(routing.rules.map((r, i) => i === idx ? { ...r, adapter: e.target.value as IntentRouting["rules"][number]["adapter"] } : r))}
-              >
-                <option value="rule">rule</option>
-                <option value="intento">intento</option>
-              </Select>
-              <Input
-                value={rule.replyHint ?? ""}
-                onChange={(e) => onRules(routing.rules.map((r, i) => i === idx ? { ...r, replyHint: e.target.value || undefined } : r))}
-                placeholder="replyHint"
-              />
-              <Textarea
-                value={rule.examples.join("\n")}
-                onChange={(e) => onRules(routing.rules.map((r, i) => i === idx ? { ...r, examples: e.target.value.split("\n").filter(Boolean) } : r))}
-                rows={2}
-                placeholder="示例（每行一条）"
-                className="resize-y"
-              />
-              <Button variant="ghost" size="icon" aria-label="删除规则"
-                onClick={() => onRules(routing.rules.filter((_, i) => i !== idx))}>
-                <Trash2 size={16} className="text-muted-foreground" />
-              </Button>
+            <div key={rule.id} className="rounded-lg border border-border bg-background p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="grid flex-1 gap-3 md:grid-cols-[minmax(0,1fr)_180px]">
+                  <FieldGroup label="意图代码" helper="例如 service_inquiry，Flow 的 intent 需要和这里一致。">
+                    <Input
+                      value={rule.intent}
+                      onChange={(e) => updateRule(idx, { intent: e.target.value })}
+                      placeholder="service_inquiry"
+                    />
+                  </FieldGroup>
+                  <FieldGroup label="Adapter">
+                    <Select
+                      value={rule.adapter}
+                      onChange={(e) => updateRule(idx, {
+                        adapter: e.target.value as IntentRouting["rules"][number]["adapter"]
+                      })}
+                    >
+                      <option value="intento">intento</option>
+                      <option value="rule">rule</option>
+                    </Select>
+                  </FieldGroup>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="删除规则"
+                  onClick={() => onRules(routing.rules.filter((_, i) => i !== idx))}
+                >
+                  <Trash2 size={16} className="text-muted-foreground" />
+                </Button>
+              </div>
+              <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+                <FieldGroup label="识别提示" helper="告诉 LLM 命中这个意图后要优先确认什么。">
+                  <Textarea
+                    value={rule.replyHint ?? ""}
+                    onChange={(e) => updateRule(idx, { replyHint: e.target.value || undefined })}
+                    rows={4}
+                    placeholder="识别为服务咨询。先确认客户需求，再收集地址、面积、时间和联系方式。"
+                    className="resize-y"
+                  />
+                </FieldGroup>
+                <FieldGroup label="客户示例" helper="每行一条，写客户真实会说的话。">
+                  <Textarea
+                    value={rule.examples.join("\n")}
+                    onChange={(e) => updateRule(idx, { examples: e.target.value.split("\n").filter(Boolean) })}
+                    rows={6}
+                    placeholder={"家里有蟑螂怎么办\n想预约上门服务\n这个怎么收费"}
+                    className="resize-y"
+                  />
+                </FieldGroup>
+              </div>
             </div>
           ))}
         </div>
         <Button
           variant="outline" size="sm"
-          onClick={() => onRules([...routing.rules, { id: crypto.randomUUID(), intent: "", adapter: "rule", examples: [], replyHint: undefined }])}
+          onClick={() => onRules([
+            ...routing.rules,
+            { id: crypto.randomUUID(), intent: "", adapter: "intento", examples: [], replyHint: undefined }
+          ])}
         >
           <Plus size={14} /> 新增规则
         </Button>

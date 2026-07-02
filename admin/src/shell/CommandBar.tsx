@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, CornerDownLeft } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { flatNavItems } from "./navigation";
+import { visibleNavItems } from "./navigation";
+import { useAuth } from "@/lib/auth";
+import { useActiveTenant } from "@/lib/use-tenant";
 
 /*
  * CommandBar — CTRL+K large overlay (~50vw / ~50vh) per DESIGN.md §5 Command Bar.
@@ -12,14 +14,18 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const navigate = useNavigate();
+  const { account } = useAuth();
+  const { activeTenantId } = useActiveTenant();
+  const navRole = account?.role === "platform_admin" && activeTenantId !== undefined ? "tenant_admin" : account?.role;
+  const navItems = useMemo(() => visibleNavItems(navRole), [navRole]);
 
   const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return flatNavItems;
-    return flatNavItems.filter(
+    if (!q) return navItems;
+    return navItems.filter(
       (i) => i.label.toLowerCase().includes(q) || i.description.toLowerCase().includes(q)
     );
-  }, [query]);
+  }, [navItems, query]);
 
   useEffect(() => {
     if (!open) {

@@ -3,6 +3,7 @@ import { visibleNavGroups } from "./navigation";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/lib/auth";
+import { useActiveTenant } from "@/lib/use-tenant";
 
 /*
  * IconRail — 3rem vertical icon rail (DESIGN.md §5 Navigation).
@@ -12,7 +13,9 @@ import { useAuth } from "@/lib/auth";
  */
 export function IconRail({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const { account } = useAuth();
-  const navGroups = visibleNavGroups(account?.role);
+  const { activeTenantId } = useActiveTenant();
+  const navRole = account?.role === "platform_admin" && activeTenantId !== undefined ? "tenant_admin" : account?.role;
+  const navGroups = visibleNavGroups(navRole);
   const groupIcons = navGroups.map((g) => ({ group: g, item: g.items[0] }));
 
   return (

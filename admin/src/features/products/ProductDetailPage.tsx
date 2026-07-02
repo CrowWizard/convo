@@ -3,12 +3,14 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { FieldGroup, PageHeader } from "@/components/page";
 import { AsyncBoundary } from "@/components/state-view";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
 import { adminEndpoints, type Product } from "@/lib/endpoints";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
+import { buildProductDisplaySections, type ProductDisplaySection } from "./product-display-model";
 
 export function ProductDetailPage() {
   const { id = "" } = useParams();
@@ -18,8 +20,8 @@ export function ProductDetailPage() {
   return (
     <>
       <PageHeader
-        title="商品详情"
-        description="编辑人工字段；手动锁定的商品不会被后续导入覆盖人工字段。"
+        title="商品服务详情"
+        description="编辑商品或服务信息；手动锁定后不会被后续导入覆盖人工字段。"
         actions={<Link to="/products" className={buttonClasses("outline", "sm")}><ArrowLeft size={14} /> 返回</Link>}
       />
       <AsyncBoundary loading={product.loading} error={product.error} data={product.data} onRetry={product.reload}>
@@ -36,6 +38,7 @@ function ProductForm({ product, tenantId, onSaved }: { product: Product; tenantI
   const attributes = toRecord(form.attributes);
   const facts = getFacts(attributes);
   const skuDetails = getSkuDetails(attributes);
+  const displaySections = buildProductDisplaySections(form);
   const save = async () => {
     await mutation.submit(() => adminEndpoints.updateProduct(product.id, {
       category: form.category,
@@ -97,11 +100,46 @@ function ProductForm({ product, tenantId, onSaved }: { product: Product; tenantI
           </select>
         </FieldGroup>
       </Card>
+      <ProductSectionsPanel sections={displaySections} />
       <SkuEditor values={skuDetails} onChange={updateSku} />
       <FactsEditor values={facts} onChange={updateFact} />
       <RawAttributes attributes={attributes} />
       {mutation.error ? <p className="text-sm text-destructive">{mutation.error.message}</p> : null}
       <Button variant="primary" onClick={save} disabled={mutation.submitting}>保存</Button>
+    </div>
+  );
+}
+
+function ProductSectionsPanel({ sections }: { sections: ProductDisplaySection[] }) {
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      {sections.map((section) => (
+        <Card key={section.id} className="p-5 shadow-sm">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-sm font-semibold">{section.title}</h2>
+            <p className="text-xs text-muted-foreground">{section.description}</p>
+          </div>
+          {section.fields.length === 0 ? (
+            <p className="mt-4 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              暂无信息。
+            </p>
+          ) : (
+            <dl className="mt-4 grid gap-2">
+              {section.fields.map((field, index) => (
+                <div key={`${field.key}-${index}`} className="rounded-md border border-border bg-background px-3 py-2">
+                  <dt className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>{field.key}</span>
+                    {field.status ? <Badge variant={factStatusVariant(field.status)}>{factStatusLabel(field.status)}</Badge> : null}
+                    {field.answerable === true ? <Badge variant="success">可回复</Badge> : null}
+                    {field.answerable === false ? <Badge variant="outline">不回复</Badge> : null}
+                  </dt>
+                  <dd className="mt-1 break-words text-sm font-medium text-foreground">{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Card>
+      ))}
     </div>
   );
 }
@@ -245,4 +283,19 @@ function quantityPatch(value: string): Record<string, unknown> {
   if (trimmed.length === 0) return { quantity: undefined };
   const quantity = Number(trimmed);
   return Number.isFinite(quantity) && quantity <= 0 ? { quantity, available: false } : { quantity };
+}
+
+function factStatusVariant(status: string) {
+  if (status === "approved") return "success";
+  if (status === "rejected") return "outline";
+  return "draft";
+}
+
+function factStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    approved: "已确认",
+    needs_review: "待确认",
+    rejected: "不使用"
+  };
+  return labels[status] ?? status;
 }

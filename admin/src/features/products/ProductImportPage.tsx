@@ -72,7 +72,7 @@ export function ProductImportPage() {
     <>
       <PageHeader
         title="商品导入"
-        description="支持快照导入和服务端链接导入，预览确认后再写入商品列表。"
+        description="支持快照导入和服务端链接导入，预览确认后再写入商品服务列表。"
         actions={<Link to="/products" className={buttonClasses("outline", "sm")}><ArrowLeft size={14} /> 返回</Link>}
       />
       <ImportModeTabs value={importMode} onChange={setImportMode} />
@@ -339,6 +339,7 @@ function SnapshotSessionList({
   cancelSession: (id: string) => void;
   canceling: boolean;
 }) {
+  const navigate = useNavigate();
   const visibleSessions = sessions.filter(shouldShowSnapshotSession);
 
   if (loading) return <p className="text-sm text-muted-foreground">正在刷新...</p>;
@@ -356,7 +357,14 @@ function SnapshotSessionList({
       </TableHeader>
       <TableBody>
         {visibleSessions.map((session) => (
-          <TableRow key={session.id}>
+          <TableRow
+            key={session.id}
+            className={session.uploads.length > 0 ? "cursor-pointer" : undefined}
+            onClick={() => {
+              const jobId = session.uploads[0]?.jobId;
+              if (jobId) navigate(`/products/import/${encodeURIComponent(jobId)}`);
+            }}
+          >
             <TableCell>
               <div className="font-mono text-xs">{session.id}</div>
               <div className="text-xs text-muted-foreground">过期：{session.expiresAt}</div>
@@ -369,7 +377,16 @@ function SnapshotSessionList({
             <TableCell>
               <div className="flex flex-wrap gap-2">
                 {session.status === "pending" || session.status === "uploaded" ? (
-                  <Button size="sm" onClick={() => cancelSession(session.id)} disabled={canceling}>作废</Button>
+                  <Button
+                    size="sm"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      cancelSession(session.id);
+                    }}
+                    disabled={canceling}
+                  >
+                    作废
+                  </Button>
                 ) : null}
               </div>
             </TableCell>
@@ -397,6 +414,7 @@ function renderSnapshotPreview(session: ProductImportSnapshotSession) {
                 <Link
                   to={`/products/import/${encodeURIComponent(upload.jobId)}`}
                   className={buttonClasses("outline", "sm")}
+                  onClick={(event) => event.stopPropagation()}
                 >
                   查看预览
                 </Link>

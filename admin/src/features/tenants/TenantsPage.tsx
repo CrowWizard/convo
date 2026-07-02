@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAsync } from "@/lib/use-async";
 import { adminEndpoints } from "@/lib/endpoints";
 import { PageHeader } from "@/components/page";
@@ -10,6 +10,7 @@ import { Table, TableContainer, TableBody, TableCell, TableHead, TableHeader, Ta
 import { Building2 } from "lucide-react";
 
 export function TenantsPage() {
+  const navigate = useNavigate();
   const { data, loading, error, reload } = useAsync(() => adminEndpoints.listTenants().catch(() => []));
 
   return (
@@ -34,7 +35,11 @@ export function TenantsPage() {
                 </TableHeader>
                 <TableBody>
                   {rows.map((t) => (
-                    <TableRow key={t.id}>
+                    <TableRow
+                      key={t.id}
+                      className="cursor-pointer"
+                      onClick={() => navigate(`/tenants/${encodeURIComponent(t.id)}`)}
+                    >
                       <TableCell>
                         <Link to={`/tenants/${encodeURIComponent(t.id)}`} className="text-sm font-medium hover:underline">{t.name}</Link>
                       </TableCell>

@@ -13,26 +13,47 @@ import { TestResultCard } from "@/components/test-result";
 import { Save, PlayCircle } from "lucide-react";
 import type { ProviderTestResult } from "@/lib/contracts";
 
-const defaultConfig = (tenantId: string): KnowledgeProviderConfig => ({
+type KnowledgeProviderDraft = {
+  tenantId: string;
+  endpoint: string;
+  apiKey: string;
+  topK: string;
+  timeoutMs: string;
+  extraJson: string;
+};
+
+const emptyDraft = (tenantId: string): KnowledgeProviderDraft => ({
   tenantId,
   endpoint: "",
-  apiKey: undefined,
-  topK: 3,
-  timeoutMs: 10_000,
-  extra: {}
+  apiKey: "",
+  topK: "",
+  timeoutMs: "",
+  extraJson: ""
 });
+
+function toDraft(config: KnowledgeProviderConfig): KnowledgeProviderDraft {
+  return {
+    tenantId: config.tenantId,
+    endpoint: config.endpoint,
+    apiKey: config.apiKey ?? "",
+    topK: String(config.topK),
+    timeoutMs: String(config.timeoutMs),
+    extraJson: Object.keys(config.extra).length > 0 ? JSON.stringify(config.extra, null, 2) : ""
+  };
+}
 
 export function KnowledgeProviderPage() {
   const { activeTenantId } = useActiveTenant();
-  const tenantId = activeTenantId ?? "default";
+  const tenantId = activeTenantId ?? "";
   const { data, loading, error, reload } = useAsync(() =>
-    adminEndpoints.getKnowledgeProvider(activeTenantId).catch(() => defaultConfig(tenantId)),
+    adminEndpoints.getKnowledgeProvider(activeTenantId).then(toDraft).catch(() => emptyDraft(tenantId)),
     [tenantId]
   );
   const save = useMutation<KnowledgeProviderConfig>();
   const test = useMutation<ProviderTestResult>();
-  const [config, setConfig] = useState<KnowledgeProviderConfig | undefined>(undefined);
+  const [config, setConfig] = useState<KnowledgeProviderDraft | undefined>(undefined);
   const [query, setQuery] = useState("");
+  const [formError, setFormError] = useState<string | undefined>(undefined);
 
   useEffect(() => { if (data) setConfig(data); }, [data]);
 
@@ -53,30 +74,40 @@ export function KnowledgeProviderPage() {
                     <Input id="kb-endpoint" value={c.endpoint} onChange={(e) => setConfig({ ...c, endpoint: e.target.value })} placeholder="https://kb.example.com/search" />
                   </FieldGroup>
                   <FieldGroup label="API Key">
-                    <SecretField value={c.apiKey ?? ""} placeholder="未配置" onChange={(e) => setConfig({ ...c, apiKey: e.target.value })} />
+                    <SecretField value={c.apiKey} placeholder="未配置" onChange={(e) => setConfig({ ...c, apiKey: e.target.value })} />
                   </FieldGroup>
                   <FieldGroup label="Top K">
-                    <Input type="number" value={c.topK} onChange={(e) => setConfig({ ...c, topK: Number(e.target.value) })} />
+                    <Input type="number" value={c.topK} onChange={(e) => setConfig({ ...c, topK: e.target.value })} placeholder="例如：3" />
                   </FieldGroup>
                   <FieldGroup label="Timeout (ms)">
-                    <Input type="number" value={c.timeoutMs} onChange={(e) => setConfig({ ...c, timeoutMs: Number(e.target.value) })} />
+                    <Input type="number" value={c.timeoutMs} onChange={(e) => setConfig({ ...c, timeoutMs: e.target.value })} placeholder="例如：10000" />
                   </FieldGroup>
                   <div className="md:col-span-2">
-                    <FieldGroup label="Extra (JSON)">
+                    <FieldGroup label="Extra (JSON)" helper="没有额外参数时留空。只有外部 RAG 服务要求 collection、namespace、rerank 等参数时才填写。">
                       <Textarea rows={3} className="resize-y font-mono text-xs"
-                        value={JSON.stringify(c.extra, null, 2)}
-                        onChange={(e) => { try { setConfig({ ...c, extra: JSON.parse(e.target.value) }); } catch { /* keep */ } }}
+                        value={c.extraJson}
+                        onChange={(e) => setConfig({ ...c, extraJson: e.target.value })}
+                        placeholder={'{\n  "collection": "pest_control",\n  "namespace": "tenant_abc",\n  "rerank": true\n}'}
                       />
                     </FieldGroup>
                   </div>
                 </div>
                 <div className="mt-4 flex items-center gap-2">
                   <Button variant="primary" size="sm" disabled={save.submitting}
-                    onClick={() => { const casted: KnowledgeProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putKnowledgeProvider(casted, activeTenantId)); }}>
+                    onClick={() => {
+                      const parsed = parseDraft(c, tenantId);
+                      if (typeof parsed === "string") {
+                        setFormError(parsed);
+                        return;
+                      }
+                      setFormError(undefined);
+                      void save.submit(() => adminEndpoints.putKnowledgeProvider(parsed, activeTenantId));
+                    }}>
                     <Save size={14} /> {save.submitting ? "保存中…" : "保存"}
                   </Button>
                   {save.result ? <Badge variant="success">已保存</Badge> : null}
                   {save.error ? <span className="text-destructive text-xs">{save.error.message}</span> : null}
+                  {formError ? <span className="text-destructive text-xs">{formError}</span> : null}
                 </div>
               </CardContent>
             </Card>
@@ -108,4 +139,30 @@ export function KnowledgeProviderPage() {
       </AsyncBoundary>
     </>
   );
+}
+
+function parseDraft(draft: KnowledgeProviderDraft, tenantId: string): KnowledgeProviderConfig | string {
+  const topK = Number(draft.topK);
+  const timeoutMs = Number(draft.timeoutMs);
+  if (draft.endpoint.trim().length === 0) return "请填写 Endpoint";
+  if (!Number.isInteger(topK) || topK <= 0) return "Top K 必须是正整数";
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) return "Timeout 必须是正整数";
+  let extra: Record<string, unknown> = {};
+  if (draft.extraJson.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(draft.extraJson) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "Extra 必须是 JSON 对象";
+      extra = parsed as Record<string, unknown>;
+    } catch {
+      return "Extra 不是有效 JSON";
+    }
+  }
+  return {
+    tenantId,
+    endpoint: draft.endpoint.trim(),
+    apiKey: draft.apiKey.trim() || undefined,
+    topK,
+    timeoutMs,
+    extra
+  };
 }

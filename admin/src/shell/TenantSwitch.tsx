@@ -37,7 +37,9 @@ export function TenantSwitch() {
         </select>
         <ChevronDown size={14} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
       </div>
-      <span className="text-[11px] text-muted-foreground">{locked ? "租户管理员固定自身租户" : "仅切换数据范围"}</span>
+      <span className="text-[11px] text-muted-foreground">
+        {locked ? "租户管理员固定自身租户" : "选中租户后使用租户菜单"}
+      </span>
     </label>
   );
 }

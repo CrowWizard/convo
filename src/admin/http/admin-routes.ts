@@ -12,6 +12,7 @@ import {
   conversationEvents,
   conversations,
   flowResults,
+  globalToolDefinitions,
   tenantFlowVersions,
   tenantIntentVersions,
   tenantProviderConfigs,
@@ -533,7 +534,6 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.get("/api/admin/intents/routing", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
-    assertPlatformAdmin(actor);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     return getIntentRouting(db, tenantId);
   }));
@@ -541,10 +541,14 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.put("/api/admin/intents/routing", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
-    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const input = parseBody(intentRoutingSchema, request.body);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
+    const previousRouting = await getIntentRouting(db, tenantId);
+    const nextIntentCodes = new Set(input.rules.map((rule) => rule.intent));
+    const removedIntentCodes = previousRouting.rules
+      .map((rule) => rule.intent)
+      .filter((intent) => !nextIntentCodes.has(intent));
     const version = await nextIntentVersion(db, tenantId);
     await db.insert(tenantIntentVersions).values({
       tenantId,
@@ -563,6 +567,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
         };
       })
     });
+    await stopPublishedFlowsForIntents(db, tenantId, removedIntentCodes);
     await updateTenantSettings(db, tenantId, { adapterBinding: input.defaultAdapter });
     return getIntentRouting(db, tenantId);
   }));
@@ -570,14 +575,12 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
   app.post("/api/admin/intents/recognize", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
-    assertPlatformAdmin(actor);
     assertJsonRequest(request);
     const start = Date.now();
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(intentRecognizeInputSchema, request.body);
     const routing = await getIntentRouting(db, tenantId);
-    const lowered = input.text.toLowerCase();
-    const matched = routing.rules.find((rule) => rule.examples.some((example) => lowered.includes(example.toLowerCase())));
+    const matched = routing.rules.find((rule) => rule.examples.some((example) => isIntentExampleMatch(input.text, example)));
     return matched === undefined
       ? { ok: false, error: "未命中规则", latencyMs: Date.now() - start }
       : { ok: true, intent: matched.intent, confidence: 0.8, data: {}, replyHint: matched.replyHint, latencyMs: Date.now() - start };
@@ -594,8 +597,8 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
     assertJsonRequest(request);
-    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(toolCreateInputSchema, request.body);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const rows = await db.insert(tenantToolDefinitions).values({
       tenantId,
       name: input.name,
@@ -606,7 +609,27 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
       set: { description: input.description, inputSchema: input.inputSchema, status: "active", updatedAt: new Date() }
     }).returning();
     reply.status(201);
-    return mapTool(rows[0], false);
+    return mapTenantTool(requireRow(rows[0], "tool_create_failed", "Tool 创建失败"));
+  }));
+
+  app.put("/api/admin/tools/:name", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const name = readParam(request, "name");
+    const input = parseBody(toolCreateInputSchema, request.body);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    if (input.name !== name) throw new HttpError(400, "tool_name_mismatch", "Tool 名称不能在编辑时修改");
+    const rows = await db.update(tenantToolDefinitions).set({
+      description: input.description,
+      inputSchema: input.inputSchema,
+      status: "active",
+      updatedAt: new Date()
+    }).where(and(
+      eq(tenantToolDefinitions.tenantId, tenantId),
+      eq(tenantToolDefinitions.name, name)
+    )).returning();
+    return mapTenantTool(requireRow(rows[0], "tool_not_found", "Tool 不存在"));
   }));
 
   app.post("/api/admin/tools/:name/test", route(async (request, reply) => {
@@ -1150,42 +1173,103 @@ async function getIntentRouting(db: AppDatabase, tenantId: string) {
     rules: (latest?.intents ?? []).map((intent) => ({
       id: intent.intentCode,
       intent: intent.intentCode,
-      adapter: "rule" as const,
+      adapter: settings.adapterBinding === "rule" ? "rule" as const : "intento" as const,
       examples: intent.examples,
       replyHint: intent.description || undefined
     }))
   };
 }
 
+async function stopPublishedFlowsForIntents(
+  db: AppDatabase,
+  tenantId: string,
+  intentCodes: string[]
+): Promise<void> {
+  if (intentCodes.length === 0) return;
+  const intentSet = new Set(intentCodes);
+  const rows = await db.select().from(tenantFlowVersions).where(and(
+    eq(tenantFlowVersions.tenantId, tenantId),
+    eq(tenantFlowVersions.status, "published")
+  ));
+  const affected = rows.filter((row) => intentSet.has(row.definition.intent));
+
+  for (const row of affected) {
+    await db.update(tenantFlowVersions).set({
+      status: "draft",
+      publishedAt: null,
+      updatedAt: new Date()
+    }).where(and(
+      eq(tenantFlowVersions.tenantId, row.tenantId),
+      eq(tenantFlowVersions.flowName, row.flowName),
+      eq(tenantFlowVersions.version, row.version)
+    ));
+  }
+}
+
+function isIntentExampleMatch(input: string, example: string): boolean {
+  const text = normalizeIntentText(input);
+  const sample = normalizeIntentText(example);
+  if (text.length === 0 || sample.length === 0) return false;
+  if (text.includes(sample) || sample.includes(text)) return true;
+  if (hasSharedIntentKeywords(text, sample)) return true;
+  return longestCommonSubstringLength(text, sample) >= 4;
+}
+
+function normalizeIntentText(value: string): string {
+  return value.toLowerCase().replace(/[\s，。！？!?、,.]/g, "").trim();
+}
+
+function longestCommonSubstringLength(left: string, right: string): number {
+  let best = 0;
+  const previous = new Array(right.length + 1).fill(0) as number[];
+  const current = new Array(right.length + 1).fill(0) as number[];
+
+  for (let i = 1; i <= left.length; i += 1) {
+    for (let j = 1; j <= right.length; j += 1) {
+      const length = left.charAt(i - 1) === right.charAt(j - 1) ? (previous[j - 1] ?? 0) + 1 : 0;
+      current[j] = length;
+      if (length > best) best = length;
+    }
+    previous.splice(0, previous.length, ...current);
+    current.fill(0);
+  }
+
+  return best;
+}
+
+function hasSharedIntentKeywords(input: string, example: string): boolean {
+  const groups = [
+    ["上门", "到店", "到家", "预约", "安排", "能来", "可以来"],
+    ["收费", "价格", "多少钱", "报价", "费用", "怎么收"],
+    ["服务", "项目", "做什么", "有什么", "哪些"],
+    ["除虫", "杀虫", "灭鼠", "蟑螂", "蚊", "蝇", "虫害", "病虫"]
+  ];
+
+  return groups.some((group) => group.some((keyword) => input.includes(keyword)) &&
+    group.some((keyword) => example.includes(keyword)));
+}
+
 async function listTools(db: AppDatabase, tenantId: string) {
-  const builtIn = createBuiltInTools().map((tool) => ({
-    id: `builtin:${tool.name}`,
-    tenantId,
-    name: tool.name,
-    description: tool.description,
-    builtIn: true,
-    inputSchema: {},
-    createdAt: new Date(0).toISOString()
-  }));
-  const customRows = await db.select().from(tenantToolDefinitions).where(and(
+  const tenantRows = await db.select().from(tenantToolDefinitions).where(and(
     eq(tenantToolDefinitions.tenantId, tenantId),
     eq(tenantToolDefinitions.status, "active")
   )).orderBy(desc(tenantToolDefinitions.updatedAt));
-  return [...builtIn, ...customRows.map((row) => mapTool(row, false))];
+  return tenantRows.map(mapTenantTool);
 }
 
-function mapTool(row: typeof tenantToolDefinitions.$inferSelect | undefined, builtIn: boolean) {
-  const tool = requireRow(row, "tool_not_found", "Tool 不存在");
+function mapTenantTool(tool: typeof tenantToolDefinitions.$inferSelect) {
   return {
     id: `${tool.tenantId}:${tool.name}`,
     tenantId: tool.tenantId,
     name: tool.name,
     description: tool.description,
-    builtIn,
+    builtIn: false,
+    scope: "tenant" as const,
     inputSchema: tool.inputSchema,
     createdAt: tool.createdAt.toISOString()
   };
 }
+
 
 async function getProviderConfig(db: AppDatabase, tenantId: string, kind: "llm" | "knowledge") {
   const rows = await db.select().from(tenantProviderConfigs).where(and(

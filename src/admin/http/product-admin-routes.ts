@@ -11,12 +11,13 @@ import {
   productImportSnapshotSessions,
   productImportSnapshotUploads,
   productImportSources,
+  productManualTemplates,
   products,
   tenants
 } from "../../db/schema/index.js";
 import { createProductSourceAdapterRegistry } from "../../products/import/adapter-registry.js";
 import { applyPreviewItems, buildPreviewItems } from "../../products/import/diff-apply.js";
-import { productInputSchema, productUpdateInputSchema } from "../../products/import/product-input.js";
+import { normalizeProductInput, productInputSchema, productUpdateInputSchema } from "../../products/import/product-input.js";
 import type { ProductImportJobQueue } from "../../products/import/product-import-queue.js";
 import {
   buildTaobaoProductFromSnapshot,
@@ -138,6 +139,12 @@ const taobaoSnapshotSchema = z.object({
 const previewItemUpdateSchema = z.object({
   product: productInputSchema,
   warnings: z.array(z.string()).optional()
+}).strict();
+
+const productManualTemplateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  itemType: z.enum(["product", "service"]).default("service"),
+  content: z.string().trim().min(1).max(12_000)
 }).strict();
 
 const snapshotUploadSchema = z.object({
@@ -377,6 +384,89 @@ export async function registerProductAdminRoutes(
     }
     const rows = await db.select().from(products).where(and(...conditions)).orderBy(products.sortOrder, products.name);
     return rows.map(mapProduct);
+  }));
+
+  app.get("/api/admin/product-manual-templates", route(async (request) => {
+    const actor = await requireActor(db, request);
+    const requestedTenantId = readQueryTenantId(request);
+    const visibleConditions = [eq(productManualTemplates.scope, "system")];
+    if (actor.role === "tenant_admin") {
+      visibleConditions.push(eq(productManualTemplates.ownerAccountId, actor.id));
+    } else if (requestedTenantId !== undefined) {
+      await assertTenantExists(db, requestedTenantId);
+      visibleConditions.push(eq(productManualTemplates.tenantId, requestedTenantId));
+    }
+    const rows = await db.select().from(productManualTemplates).where(and(
+      eq(productManualTemplates.status, "active"),
+      or(...visibleConditions)!
+    )).orderBy(desc(productManualTemplates.createdAt));
+    return rows.map(mapProductManualTemplate);
+  }));
+
+  app.post("/api/admin/product-manual-templates", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const input = parseBody(productManualTemplateSchema, request.body);
+    const rows = await db.insert(productManualTemplates).values({
+      scope: actor.role === "platform_admin" ? "system" : "account",
+      tenantId: actor.role === "tenant_admin" ? actor.tenantId : null,
+      ownerAccountId: actor.role === "tenant_admin" ? actor.id : null,
+      name: input.name.trim(),
+      itemType: input.itemType,
+      content: input.content.trim(),
+      status: "active"
+    }).returning();
+    return mapProductManualTemplate(requireRow(rows[0], "template_create_failed", "模板创建失败"));
+  }));
+
+  app.put("/api/admin/product-manual-templates/:id", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const id = readParam(request, "id");
+    const input = parseBody(productManualTemplateSchema, request.body);
+    const existing = await db.select().from(productManualTemplates).where(and(
+      eq(productManualTemplates.id, id),
+      eq(productManualTemplates.status, "active")
+    )).limit(1);
+    const template = requireRow(existing[0], "template_not_found", "模板不存在");
+    if (actor.role === "tenant_admin" && template.ownerAccountId !== actor.id) {
+      throw new HttpError(403, "forbidden", "无权修改其他账号的模板");
+    }
+    const rows = await db.update(productManualTemplates).set({
+      name: input.name.trim(),
+      itemType: input.itemType,
+      content: input.content.trim(),
+      updatedAt: new Date()
+    }).where(eq(productManualTemplates.id, id)).returning();
+    return mapProductManualTemplate(requireRow(rows[0], "template_update_failed", "模板更新失败"));
+  }));
+
+  app.post("/api/admin/products", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = normalizeProductInput(parseBody(productInputSchema, request.body));
+    const existingRows = await db.select({ id: products.id }).from(products).where(and(
+      eq(products.tenantId, tenantId),
+      eq(products.id, input.id)
+    )).limit(1);
+    if (existingRows[0] !== undefined) {
+      throw new HttpError(409, "product_exists", "商品或服务 ID 已存在，请重新提交");
+    }
+    const rows = await db.insert(products).values({
+      tenantId,
+      id: input.id,
+      category: input.category,
+      name: input.name,
+      spec: input.spec,
+      description: input.description,
+      price: input.price,
+      stock: input.stock,
+      status: input.status,
+      sortOrder: input.sortOrder,
+      attributes: input.attributes
+    }).returning();
+    return mapProduct(requireRow(rows[0], "product_create_failed", "商品或服务创建失败"));
   }));
 
   app.get("/api/admin/products/:id", route(async (request) => {
@@ -970,6 +1060,21 @@ function mapProduct(row: typeof products.$inferSelect) {
     status: row.status,
     sortOrder: row.sortOrder,
     attributes: row.attributes,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+function mapProductManualTemplate(row: typeof productManualTemplates.$inferSelect) {
+  return {
+    id: row.id,
+    scope: row.scope as "system" | "account",
+    tenantId: row.tenantId,
+    ownerAccountId: row.ownerAccountId,
+    name: row.name,
+    itemType: row.itemType as "product" | "service",
+    content: row.content,
+    status: row.status,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
   };

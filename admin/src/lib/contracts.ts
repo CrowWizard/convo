@@ -209,10 +209,11 @@ export type IntentRecognizeResult = z.infer<typeof intentRecognizeResultSchema>;
 
 export const toolDefinitionSchema = z.object({
   id: z.string(),
-  tenantId: z.string(),
+  tenantId: z.string().nullable(),
   name: z.string().min(1),
   description: z.string(),
   builtIn: z.boolean(),
+  scope: z.literal("tenant"),
   inputSchema: z.record(z.unknown()),
   createdAt: z.string()
 });
@@ -495,6 +496,25 @@ export const productSchema = productInputSchema.extend({
   updatedAt: z.string()
 });
 
+export const productManualTemplateSchema = z.object({
+  id: z.string(),
+  scope: z.enum(["system", "account"]),
+  tenantId: z.string().nullable(),
+  ownerAccountId: z.string().nullable(),
+  name: z.string(),
+  itemType: z.enum(["product", "service"]),
+  content: z.string(),
+  status: z.enum(["active", "inactive"]),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+export const productManualTemplateInputSchema = z.object({
+  name: z.string().trim().min(1),
+  itemType: z.enum(["product", "service"]),
+  content: z.string().trim().min(1)
+});
+
 export const productUpdateInputSchema = productInputSchema.omit({ id: true }).partial();
 
 export const productImportPreviewUpdateInputSchema = z.object({
@@ -525,8 +545,11 @@ export type ProductImportSource = z.infer<typeof productImportSourceSchema>;
 export type ProductImportJob = z.infer<typeof productImportJobSchema>;
 export type ProductImportSnapshotSession = z.infer<typeof productImportSnapshotSessionSchema>;
 export type ProductImportPreviewItem = z.infer<typeof productImportPreviewItemSchema>;
+export type ProductInput = z.infer<typeof productInputSchema>;
 export type Product = z.infer<typeof productSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateInputSchema>;
+export type ProductManualTemplate = z.infer<typeof productManualTemplateSchema>;
+export type ProductManualTemplateInput = z.infer<typeof productManualTemplateInputSchema>;
 export type ProductFact = z.infer<typeof productFactSchema>;
 export type ProductSkuDetail = z.infer<typeof productSkuDetailSchema>;
 

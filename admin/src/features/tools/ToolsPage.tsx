@@ -1,17 +1,14 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 import { adminEndpoints, type ToolDefinition } from "@/lib/endpoints";
 import { PageHeader, FieldGroup } from "@/components/page";
 import { AsyncBoundary, EmptyState, TableSkeleton } from "@/components/state-view";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonClasses } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Dialog } from "@/components/ui/dialog";
-import { Select } from "@/components/ui/select";
-import { Table, TableContainer, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TableContainer, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CodeEditor, JsonView } from "@/components/code-editor";
 import { TestResultCard } from "@/components/test-result";
 import { Wrench, Plus, PlayCircle, Pencil } from "lucide-react";
@@ -24,11 +21,18 @@ export function ToolsPage() {
     [activeTenantId]
   );
   const [createOpen, setCreateOpen] = useState(false);
+  const [selectedTool, setSelectedTool] = useState<ToolDefinition | null>(null);
 
   return (
     <>
-      <PageHeader title="Tools" description="已注册 Tool 列表，自定义 Tool 通过 Zod schema 登记；强制 dry-run 试运行。"
-        actions={<Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> 登记 Tool</Button>} />
+      <PageHeader
+        title="Tools"
+        description="当前租户自己的 Tool，用于把 Flow 收集到的结构化信息交给后端服务。"
+        actions={<Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}><Plus size={14} /> 登记 Tool</Button>}
+      />
+      <p className="mt-3 text-sm text-muted-foreground">
+        只显示当前租户 Tool。系统内置能力仍可在 Flow 中使用，但不在这里管理。
+      </p>
       <AsyncBoundary loading={loading} error={error} data={data} onRetry={reload} isEmpty={(v) => v.length === 0}
         empty={<EmptyState title="暂无 Tool" hint="登记自定义 Tool 或在后端注册内置 Tool。" icon={<Wrench size={22} />} />}>
         {(rows) => (
@@ -39,22 +43,20 @@ export function ToolsPage() {
                   <TableRow>
                     <TableHead>名称</TableHead>
                     <TableHead>说明</TableHead>
-                    <TableHead>类型</TableHead>
                     <TableHead>租户</TableHead>
                     <TableHead>操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loading ? <TableSkeleton rows={4} cols={5} /> : rows.map((t) => (
-                    <TableRow key={t.id}>
-                      <TableCell className="font-mono text-sm">{t.name}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground max-w-[280px] truncate">{t.description}</TableCell>
-                      <TableCell>{t.builtIn ? <Badge variant="secondary">内置</Badge> : <Badge variant="outline">自定义</Badge>}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground font-mono">{t.tenantId}</TableCell>
+                  {loading ? <TableSkeleton rows={4} cols={5} /> : rows.map((tool) => (
+                    <TableRow key={tool.id} className="cursor-pointer" onClick={() => setSelectedTool(tool)}>
+                      <TableCell className="font-mono text-sm">{tool.name}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground max-w-[280px] truncate">{tool.description}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground font-mono">{tool.tenantId}</TableCell>
                       <TableCell>
-                        <Link to={`/tools?run=${encodeURIComponent(t.name)}`} className={buttonClasses("outline", "sm")}>
-                          <Pencil size={13} /> 试运行
-                        </Link>
+                        <Button size="sm" onClick={(event) => { event.stopPropagation(); setSelectedTool(tool); }}>
+                          <Pencil size={13} /> 查看
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -67,7 +69,21 @@ export function ToolsPage() {
         )}
       </AsyncBoundary>
 
-      <CreateToolDialog tenantId={activeTenantId} open={createOpen} onClose={() => { setCreateOpen(false); reload(); }} />
+      <ToolDialog
+        tenantId={activeTenantId}
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onSaved={() => { setCreateOpen(false); reload(); }}
+        mode="create"
+      />
+      <ToolDialog
+        tenantId={activeTenantId}
+        open={selectedTool !== null}
+        onClose={() => setSelectedTool(null)}
+        onSaved={() => { setSelectedTool(null); reload(); }}
+        mode="edit"
+        tool={selectedTool ?? undefined}
+      />
     </>
   );
 }
@@ -111,7 +127,6 @@ function ToolTestRunner({ tool, tenantId }: { tool: ToolDefinition; tenantId?: s
           latencyMs={test.result?.latencyMs}
           error={test.result?.error ?? test.error?.message}
           data={test.result?.result}
-          extra={<Badge variant="outline">dry-run</Badge>}
           title="Tool 试运行结果"
         />
       </CardContent>
@@ -119,11 +134,32 @@ function ToolTestRunner({ tool, tenantId }: { tool: ToolDefinition; tenantId?: s
   );
 }
 
-function CreateToolDialog({ open, onClose, tenantId }: { open: boolean; onClose: () => void; tenantId?: string }) {
+function ToolDialog({
+  open,
+  onClose,
+  tenantId,
+  mode,
+  tool,
+  onSaved
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  tenantId?: string;
+  mode: "create" | "edit";
+  tool?: ToolDefinition;
+}) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [schemaJson, setSchemaJson] = useState('{\n  "type": "object",\n  "properties": {}\n}');
-  const create = useMutation<ToolDefinition>();
+  const [schemaJson, setSchemaJson] = useState(defaultToolSchemaJson);
+  const save = useMutation<ToolDefinition>();
+
+  useEffect(() => {
+    if (!open) return;
+    setName(tool?.name ?? "");
+    setDescription(tool?.description ?? "");
+    setSchemaJson(tool ? JSON.stringify(tool.inputSchema, null, 2) : defaultToolSchemaJson);
+  }, [open, tool]);
 
   let schema: Record<string, unknown> = {};
   let schemaError: string | undefined;
@@ -133,29 +169,30 @@ function CreateToolDialog({ open, onClose, tenantId }: { open: boolean; onClose:
     <Dialog
       open={open}
       onClose={onClose}
-      title="登记自定义 Tool"
-      description="登记 Tool 的 Zod/JSON Schema；登记后即可在 Flow DSL 引用并试运行。"
+      title={mode === "create" ? "登记 Tool" : `Tool · ${tool?.name ?? ""}`}
+      description="登记 Tool 的 JSON Schema；登记后即可在 Flow DSL 引用并试运行。"
       footer={
         <>
           <Button variant="outline" size="sm" onClick={onClose}>取消</Button>
           <Button
             variant="primary" size="sm"
-            disabled={!name.trim() || !!schemaError || create.submitting}
+            disabled={!name.trim() || !!schemaError || save.submitting}
             onClick={async () => {
-              const res = await create.submit(() =>
-                adminEndpoints.createTool({ name: name.trim(), description, inputSchema: schema }, tenantId)
-              );
-              if (res) onClose();
+              const input = { name: name.trim(), description, inputSchema: schema };
+              const result = await save.submit(() => mode === "create"
+                ? adminEndpoints.createTool(input, tenantId)
+                : adminEndpoints.updateTool(name.trim(), input, tenantId));
+              if (result) onSaved();
             }}
           >
-            {create.submitting ? "登记中…" : "登记"}
+            {save.submitting ? "保存中…" : mode === "create" ? "登记" : "保存修改"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
         <FieldGroup label="Tool 名称">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="searchProducts" />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="searchProducts" disabled={mode === "edit"} />
         </FieldGroup>
         <FieldGroup label="说明">
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className="resize-y" placeholder="工具用途与副作用说明" />
@@ -163,8 +200,22 @@ function CreateToolDialog({ open, onClose, tenantId }: { open: boolean; onClose:
         <FieldGroup label="Input Schema (JSON)" error={schemaError}>
           <CodeEditor language="json" value={schemaJson} onChange={setSchemaJson} rows={10} />
         </FieldGroup>
-        {create.error ? <p className="text-destructive text-xs">{create.error.message}</p> : null}
+        <div className="rounded-md border border-border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+          Input Schema 用来声明 Flow 调用这个 Tool 时必须传哪些字段。常用字段：`type: object`、`required`、`properties`、字段 `type`、`description`。
+        </div>
+        {save.error ? <p className="text-destructive text-xs">{save.error.message}</p> : null}
       </div>
     </Dialog>
   );
 }
+
+const defaultToolSchemaJson = `{
+  "type": "object",
+  "required": ["query"],
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "客户需求或搜索关键词"
+    }
+  }
+}`;

@@ -15,7 +15,8 @@ import {
   productApplyResultSchema, productImportCapabilitySchema, productImportJobSchema,
   productImportPreviewItemSchema, productImportSourceInputSchema, productImportSourceSchema,
   productImportPreviewUpdateInputSchema,
-  productImportSnapshotSessionSchema, productSchema, productUpdateInputSchema,
+  productImportSnapshotSessionSchema, productInputSchema, productSchema, productUpdateInputSchema,
+  productManualTemplateInputSchema, productManualTemplateSchema,
   channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
@@ -24,7 +25,8 @@ import {
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
   type TenantSummary, type TenantDetail, type TenantTestResult, type TenantBusinessContextInput,
   type ConversationSummary, type ConversationEvent,
-  type Product, type ProductImportJob, type ProductImportSnapshotSession,
+  type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
+  type ProductManualTemplateInput,
   type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
   type ChannelConfig, type ChannelSaveInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
@@ -89,6 +91,8 @@ export const adminEndpoints = {
   listTools: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/tools", tenantId), optionalArray(z.array(toolDefinitionSchema)), signal),
   createTool: (input: z.infer<typeof toolCreateInputSchema>, tenantId?: string) =>
     api.post(withTenant("/tools", tenantId), toolDefinitionSchema, input),
+  updateTool: (name: string, input: z.infer<typeof toolCreateInputSchema>, tenantId?: string) =>
+    api.put(withTenant(`/tools/${encodeURIComponent(name)}`, tenantId), toolDefinitionSchema, input),
   testTool: (name: string, input: z.infer<typeof toolTestInputSchema>, tenantId?: string) =>
     api.post(withTenant(`/tools/${encodeURIComponent(name)}/test`, tenantId), toolTestResultSchema, input),
 
@@ -141,6 +145,18 @@ export const adminEndpoints = {
   },
   getProduct: (id: string, tenantId?: string, signal?: AbortSignal) =>
     api.get(withTenant(`/products/${encodeURIComponent(id)}`, tenantId), productSchema, signal),
+  createProduct: (input: ProductInput, tenantId?: string) =>
+    api.post(withTenant("/products", tenantId), productSchema, productInputSchema.parse(input)),
+  listProductManualTemplates: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/product-manual-templates", tenantId), optionalArray(z.array(productManualTemplateSchema)), signal),
+  createProductManualTemplate: (input: ProductManualTemplateInput, tenantId?: string) =>
+    api.post(withTenant("/product-manual-templates", tenantId), productManualTemplateSchema, productManualTemplateInputSchema.parse(input)),
+  updateProductManualTemplate: (id: string, input: ProductManualTemplateInput, tenantId?: string) =>
+    api.put(
+      withTenant(`/product-manual-templates/${encodeURIComponent(id)}`, tenantId),
+      productManualTemplateSchema,
+      productManualTemplateInputSchema.parse(input)
+    ),
   updateProduct: (id: string, input: ProductUpdateInput, tenantId?: string) =>
     api.put(withTenant(`/products/${encodeURIComponent(id)}`, tenantId), productSchema, productUpdateInputSchema.parse(input)),
   inactiveProduct: (id: string, tenantId?: string) =>

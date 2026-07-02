@@ -3,6 +3,7 @@ import { visibleNavGroups } from "./navigation";
 import { TenantSwitch } from "./TenantSwitch";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/lib/auth";
+import { useActiveTenant } from "@/lib/use-tenant";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogOut } from "lucide-react";
@@ -14,7 +15,9 @@ import { LogOut } from "lucide-react";
  */
 export function Sidebar({ collapsed }: { collapsed: boolean }) {
   const { account, logout } = useAuth();
-  const navGroups = visibleNavGroups(account?.role);
+  const { activeTenantId } = useActiveTenant();
+  const navRole = account?.role === "platform_admin" && activeTenantId !== undefined ? "tenant_admin" : account?.role;
+  const navGroups = visibleNavGroups(navRole);
 
   return (
     <aside
@@ -66,7 +69,11 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
               <p className="truncate text-[11px] text-muted-foreground">{account.email}</p>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <Badge variant="outline">{account.role === "platform_admin" ? "平台" : "租户"}</Badge>
+                <Badge variant="outline">
+                  {account.role === "platform_admin" && activeTenantId !== undefined
+                    ? "平台代管租户"
+                    : account.role === "platform_admin" ? "平台" : "租户"}
+                </Badge>
               <Button variant="ghost" size="sm" onClick={() => void logout()}>
                 <LogOut size={13} /> 登出
               </Button>

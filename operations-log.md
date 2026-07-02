@@ -150,3 +150,47 @@
 | 2026-07-01 19:03 CST | 验证租户界面优化 | 已确认前端无“暂时每个租户只允许一个登录账号”等提示文案残留；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过。 |
 | 2026-07-01 19:10 CST | 调整管理账号密码规则并重置租户账号密码 | 已将管理账号创建、重置密码、修改密码、前端契约、租户账号表单和 `admin:seed` 的密码最小长度从 12 位改为 8 位；已将 `wanglu@example.com` 的密码哈希更新为 `12345678` 并通过 bcrypt 校验。 |
 | 2026-07-01 19:10 CST | 验证 8 位密码规则 | 已确认无 `min(12)`、`至少 12`、`password.length < 12` 残留；`pnpm run build` 通过；`pnpm --filter convo-admin typecheck` 通过；`pnpm --filter convo-admin build` 通过；`pnpm vitest run test/admin-auth.test.ts` 通过。 |
+| 2026-07-01 19:17 CST | 新增商品服务手动添加入口 | 已将商品列表统一改为商品服务列表；新增 `/products/new` 手动添加页，支持普通中文表单和中文文本解析，不需要 JSON/YAML；保存时写入 `itemType`、`serviceFields`、`facts` 等 attributes，并保留现有客服可回复字段审核结构。 |
+| 2026-07-01 19:17 CST | 验证商品服务手动添加入口 | 已确认前端无“商品列表”旧文案残留；`npx tsc --noEmit`（admin）通过；`npx tsc -p tsconfig.json` 通过；`npx vite build`（admin）通过。 |
+| 2026-07-01 20:05 CST | 实施商品服务通用 4 分区展示 | 已新增 `product-display-model.ts`，从现有 `Product + attributes` 派生“基础信息、选项与报价、详细信息、客户需提供信息”四个展示分区；商品服务详情页按四分区展示，并在字段旁保留可回复/待确认/不回复状态；手动添加页模板与表单文案同步改为四分区。 |
+| 2026-07-01 20:05 CST | 验证商品服务 4 分区展示 | `npx tsc --noEmit`（admin）通过；`npx tsc -p tsconfig.json` 通过；`npx vite build`（admin）通过。 |
+| 2026-07-01 20:25 CST | 优化商品服务手动添加模板与保存体验 | 已将“从中文文字解析”默认内容改为空白通用模板，不再预填具体行业资料；新增租户级商品服务模板能力，平台管理员可在当前租户下保存模板，租户账号可选择模板；平台管理员未选择租户时禁用保存并提示选择租户，避免保存到商品服务列表时租户上下文不明确。 |
+| 2026-07-01 20:25 CST | 验证商品服务模板能力 | `npx tsc --noEmit`（admin）通过；`npx tsc -p tsconfig.json` 通过；`npx vite build`（admin）通过。 |
+| 2026-07-01 21:58 CST | 拆分系统模板与商户商品服务列表权限 | 已新增 `product_manual_templates` 表与 schema；系统管理员保存 `system` 模板，所有账号可见；商户管理员保存 `account` 模板，仅创建者自己可见；系统管理员导航只显示“商品服务模板”，商户管理员导航显示“商品服务列表”；商户手动添加页可选择系统模板或我的模板，并保存个人模板。 |
+| 2026-07-01 21:58 CST | 验证模板权限拆分 | 已运行 `npx tsc -p tsconfig.json`、`npx tsc --noEmit`（admin）、`npx tsx src/db/create-tables.ts`、`npx vite build`（admin）均通过，建表脚本已在本地创建 `product_manual_templates` 表。 |
+| 2026-07-02 10:19 CST | 优化已有模板列表编辑 | 已将系统模板管理页“已有模板”改为每页 10 条分页列表，点击条目后展开内联编辑模板名称、类型和内容；新增模板更新 API，并限制平台管理员只能修改系统模板、租户管理员只能修改自己的模板。 |
+| 2026-07-02 10:19 CST | 验证已有模板列表编辑 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 10:33 CST | 修正手动添加中文解析 | 已确认“保存我的模板”只保存模板，不进入商品服务列表；补齐手动添加页解析逻辑，让“解决方案”和“选项与报价”下的明细进入补充可回复信息，避免保存商品服务记录时丢失业务资料。 |
+| 2026-07-02 10:33 CST | 验证手动添加中文解析 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 10:55 CST | 优化意图路由规则编辑 | 已将新增意图规则默认 Adapter 改为 `intento`，后端读取规则时跟随租户默认 Adapter 展示；意图规则编辑区改为分区表单，放大识别提示和客户示例输入框，提升批量录入可用性。 |
+| 2026-07-02 10:55 CST | 验证意图路由规则编辑 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 11:00 CST | 调整租户上下文与意图权限 | 商品服务模板列表在平台管理员切换租户后展示系统模板与该租户模板；租户管理员可进入意图页并维护自己租户的意图路由，后端按租户权限解析范围。 |
+| 2026-07-02 11:00 CST | 验证租户上下文与意图权限 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 11:08 CST | 修正租户上下文菜单 | 平台管理员选中租户后，左侧菜单、IconRail 和命令栏切换为租户侧导航；平台管理员在租户上下文中可进入商品服务列表、手动添加与导入等租户页面。 |
+| 2026-07-02 11:08 CST | 验证租户上下文菜单 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 11:15 CST | 优化列表行点击 | 商品服务、流程、租户、导入上传记录等列表支持点击整行进入详情；操作按钮和预览链接阻止事件冒泡，避免误触发行跳转。 |
+| 2026-07-02 11:15 CST | 验证列表行点击 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 11:22 CST | 修复无效租户上下文请求 | 租户上下文现在只向页面暴露已存在的租户 ID；localStorage 中残留的租户名称或无效值会被忽略并清理，避免请求携带 `tenantId=租户名称` 导致 400。 |
+| 2026-07-02 11:22 CST | 验证无效租户上下文修复 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 11:53 CST | 优化意图试运行短句匹配 | 后台意图试运行由单向包含改为标准化文本后的双向包含和公共短语匹配，避免“你们怎么收费”和“这个怎么收费”这类中文短句因前缀不同无法命中。 |
+| 2026-07-02 11:53 CST | 验证意图试运行短句匹配 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 11:58 CST | 补强意图试运行关键词匹配 | 后台意图试运行新增上门、收费、服务范围、病虫防治等中文关键词组匹配，覆盖“昆山可以上门么”和“能上门吗/可以上门吗”这类地区加服务范围问法。 |
+| 2026-07-02 11:58 CST | 验证意图试运行关键词匹配 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 13:33 CST | 新增一键生成服务 Flow | 流程列表新增“一键生成服务 Flow”按钮，按当前租户创建 `service_inquiry` 与 `service_request` 两个推荐草稿；已存在的同名 Flow 会跳过，避免覆盖用户配置。 |
+| 2026-07-02 13:33 CST | 验证一键生成服务 Flow | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 13:36 CST | 删除意图联动停止 Flow | 保存意图路由时会对比删除的意图代码，并自动取消发布当前租户下 `definition.intent` 对应的已发布 Flow；Flow 内容保留为草稿，避免删除意图后仍可运行旧流程。 |
+| 2026-07-02 13:36 CST | 验证删除意图联动停止 Flow | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 13:41 CST | 调整流程与工具权限 | 平台管理员未选租户时不再显示/进入流程；新增 `global_tool_definitions` 表，工具列表返回内置、全局、租户三类 Tool；平台未选租户登记全局 Tool，选中租户或租户管理员登记租户 Tool；工具行可点击查看，非内置 Tool 可编辑说明与 Input Schema。 |
+| 2026-07-02 13:41 CST | 验证流程与工具权限 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run db:init` 均通过；建表脚本已创建或确认 `global_tool_definitions` 等表存在。 |
+| 2026-07-02 14:37 CST | 明确工具三类展示 | 工具页新增内置、全局、租户三类统计卡片，即使某类当前为空也显示 0，避免只在列表行里显示类型导致看不出三类结构。 |
+| 2026-07-02 14:37 CST | 验证工具三类展示 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 14:46 CST | 补全工具内容与关闭体验 | 工具列表的内置工具补充可读 Input Schema，并加入商品服务相关内置工具；工具详情弹窗普通关闭不再刷新列表，仅新增或保存成功后刷新。 |
+| 2026-07-02 14:46 CST | 验证工具内容与关闭体验 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 14:52 CST | 优化工具 Schema 填写提示 | 已确认其他列表没有“关闭详情弹窗即刷新”的同类问题；工具登记弹窗默认 Input Schema 从空对象改为可编辑模板，并补充字段用途说明。 |
+| 2026-07-02 14:52 CST | 验证工具 Schema 填写提示 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
+| 2026-07-02 15:18 CST | 收敛工具管理为租户 Tool | 工具菜单改为仅租户上下文可见；后台工具 API 要求租户范围，只返回、创建和编辑当前租户 Tool；前端移除内置/全局/租户三类展示，说明系统内置能力仍可在 Flow 中使用但不在工具页管理。 |
+| 2026-07-02 15:18 CST | 验证租户 Tool 收敛 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 15:57 CST | 收敛意图与业务上下文入口 | 业务上下文和意图改为仅租户上下文可见；平台管理员全局视角不再显示或进入，选择租户后仍可代管配置。 |
+| 2026-07-02 15:57 CST | 验证意图与业务上下文入口 | `pnpm run typecheck`（admin）、`pnpm run build`（根目录后端 TypeScript）、`pnpm run build`（admin）均通过。 |
+| 2026-07-02 16:10 CST | 清空知识检索默认表单 | Knowledge Provider 未配置时不再预填 `default`、`topK=3`、`timeout=10000` 或 `{}`；表单以空白展示，保存时再校验 Endpoint、Top K、Timeout 和 Extra JSON。 |
+| 2026-07-02 16:10 CST | 验证知识检索默认表单 | `pnpm run typecheck`（admin）、`pnpm run build`（根目录后端 TypeScript）、`pnpm run build`（admin）均通过。 |

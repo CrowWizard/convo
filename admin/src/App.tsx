@@ -18,8 +18,11 @@ import { ProductsPage } from "./features/products/ProductsPage";
 import { ProductImportPage } from "./features/products/ProductImportPage";
 import { ProductImportJobPage } from "./features/products/ProductImportJobPage";
 import { ProductDetailPage } from "./features/products/ProductDetailPage";
+import { ProductManualCreatePage } from "./features/products/ProductManualCreatePage";
+import { ProductTemplatePage } from "./features/products/ProductTemplatePage";
 import { ChannelsPage } from "./features/channels/ChannelsPage";
 import { BusinessContextPage } from "./features/tenant-context/BusinessContextPage";
+import { useActiveTenant } from "./lib/use-tenant";
 
 export default function App() {
   return (
@@ -31,16 +34,18 @@ export default function App() {
             <Routes>
               <Route path="/" element={<OverviewPage />} />
               <Route path="/conversations" element={<ConversationsPage />} />
-              <Route path="/products" element={<ProductsPage />} />
-              <Route path="/products/import" element={<ProductImportPage />} />
-              <Route path="/products/import/:jobId" element={<ProductImportJobPage />} />
-              <Route path="/products/:id" element={<ProductDetailPage />} />
+              <Route path="/products" element={<TenantOnly><ProductsPage /></TenantOnly>} />
+              <Route path="/products/new" element={<TenantOnly><ProductManualCreatePage /></TenantOnly>} />
+              <Route path="/products/import" element={<TenantOnly><ProductImportPage /></TenantOnly>} />
+              <Route path="/products/import/:jobId" element={<TenantOnly><ProductImportJobPage /></TenantOnly>} />
+              <Route path="/products/:id" element={<TenantOnly><ProductDetailPage /></TenantOnly>} />
+              <Route path="/product-templates" element={<PlatformOnly><ProductTemplatePage /></PlatformOnly>} />
               <Route path="/channels" element={<ChannelsPage />} />
-              <Route path="/business-context" element={<BusinessContextPage />} />
-              <Route path="/flows" element={<FlowsPage />} />
-              <Route path="/flows/:id" element={<FlowDetailPage />} />
-              <Route path="/intents" element={<PlatformOnly><IntentsPage /></PlatformOnly>} />
-              <Route path="/tools" element={<ToolsPage />} />
+              <Route path="/business-context" element={<TenantOnly><BusinessContextPage /></TenantOnly>} />
+              <Route path="/flows" element={<TenantOnly><FlowsPage /></TenantOnly>} />
+              <Route path="/flows/:id" element={<TenantOnly><FlowDetailPage /></TenantOnly>} />
+              <Route path="/intents" element={<TenantOnly><IntentsPage /></TenantOnly>} />
+              <Route path="/tools" element={<TenantOnly><ToolsPage /></TenantOnly>} />
               <Route path="/providers/llm" element={<PlatformOnly><LlmProviderPage /></PlatformOnly>} />
               <Route path="/providers/knowledge" element={<PlatformOnly><KnowledgeProviderPage /></PlatformOnly>} />
               <Route path="/tenants" element={<PlatformOnly><TenantsPage /></PlatformOnly>} />
@@ -57,4 +62,11 @@ export default function App() {
 function PlatformOnly({ children }: { children: ReactNode }) {
   const { account } = useAuth();
   return account?.role === "platform_admin" ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+function TenantOnly({ children }: { children: ReactNode }) {
+  const { account } = useAuth();
+  const { activeTenantId } = useActiveTenant();
+  const allowed = account?.role === "tenant_admin" || (account?.role === "platform_admin" && activeTenantId !== undefined);
+  return allowed ? <>{children}</> : <Navigate to="/product-templates" replace />;
 }

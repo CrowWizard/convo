@@ -56,6 +56,15 @@ async function createTables() {
         PRIMARY KEY (tenant_id, version)
       );
 
+      CREATE TABLE IF NOT EXISTS global_tool_definitions (
+        name TEXT PRIMARY KEY,
+        description TEXT NOT NULL DEFAULT '',
+        input_schema JSONB NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS tenant_channel_configs (
         tenant_id TEXT NOT NULL REFERENCES tenants(id),
         channel TEXT NOT NULL,
@@ -228,6 +237,19 @@ async function createTables() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS product_manual_templates (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        scope TEXT NOT NULL CHECK (scope IN ('system', 'account')),
+        tenant_id TEXT REFERENCES tenants(id),
+        owner_account_id UUID REFERENCES admin_accounts(id),
+        name TEXT NOT NULL,
+        item_type TEXT NOT NULL DEFAULT 'service' CHECK (item_type IN ('product', 'service')),
+        content TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS tenant_provider_configs (
         tenant_id TEXT NOT NULL REFERENCES tenants(id),
         kind TEXT NOT NULL CHECK (kind IN ('llm', 'knowledge', 'intent')),
@@ -269,6 +291,10 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_job ON product_import_snapshot_sessions(job_id);
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_session_created
         ON product_import_snapshot_uploads(session_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_manual_templates_scope_created
+        ON product_manual_templates(scope, status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_manual_templates_owner_created
+        ON product_manual_templates(owner_account_id, status, created_at);
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_job ON product_import_snapshot_uploads(job_id);
 
       INSERT INTO product_import_snapshot_uploads (session_id, job_id, source_url, title, created_at)

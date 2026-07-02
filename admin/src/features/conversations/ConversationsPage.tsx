@@ -46,7 +46,7 @@ export function ConversationsPage() {
                       <TableRow
                         key={c.id}
                         onClick={() => setSelectedId(c.id)}
-                        className={selectedId === c.id ? "bg-accent" : ""}
+                        className={selectedId === c.id ? "cursor-pointer bg-accent" : "cursor-pointer"}
                       >
                         <TableCell className="font-mono text-xs">{c.id.slice(0, 8)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{c.userId}</TableCell>
