@@ -12,6 +12,7 @@ export type TenantAgentRuntimeConfig = {
   intents: IntentRecognitionAdapter;
   defaultAgentName: string;
   defaultAgentPersonaPrompt?: string | undefined;
+  businessContext?: string | undefined;
 };
 
 export interface TenantRuntimeConfigResolver {
@@ -47,14 +48,19 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
       this.store.getDefaultAgent(tenantId)
     ]);
 
+    const businessContext = businessContextFromSettings(tenant?.settings);
     const result: TenantAgentRuntimeConfig = {
       flows: new FlowRegistry(flows.map((flow) => flow.definition)),
-      intents: this.createIntentAdapter(intents, businessContextFromSettings(tenant?.settings)),
+      intents: this.createIntentAdapter(intents, businessContext),
       defaultAgentName: defaultAgent?.displayName ?? this.options.defaultAgentName ?? defaultSalesAgentName
     };
 
     if (defaultAgent?.personaPrompt !== undefined && defaultAgent.personaPrompt.length > 0) {
       result.defaultAgentPersonaPrompt = defaultAgent.personaPrompt;
+    }
+
+    if (businessContext !== undefined) {
+      result.businessContext = businessContext;
     }
 
     return result;

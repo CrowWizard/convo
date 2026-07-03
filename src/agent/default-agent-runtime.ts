@@ -108,15 +108,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
       return this.recoverFromInvalidActiveFlow(context, `missing_state:${activeFlow.currentState}`);
     }
 
-    const currentMissingSlots = this.getMissingSlots(flow, activeFlow.slots);
-    const extracted = await this.extractValidSlots(context.message.message, currentMissingSlots);
+    const extracted = await this.extractValidSlots(context.message.message, this.getFlowSlots(flow), state.slot);
     const intent = await config.intents.recognize(context.message.message, context);
 
     const llmSlots = intent?.data ?? {};
     const mergedSlots = { ...activeFlow.slots, ...extracted, ...llmSlots };
     const newSlotsFromThisRound = { ...extracted, ...llmSlots };
 
-    if (intent !== undefined && intent.intent !== flow.intent) {
+    if (intent !== undefined && intent.intent !== flow.intent && !this.shouldKeepActiveFlow(state.slot, newSlotsFromThisRound)) {
       const nextFlow = config.flows.getByIntent(intent.intent);
 
       if (nextFlow !== undefined) {
@@ -159,7 +158,8 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async createSalesFallbackReply(context: RuntimeContext, config: TenantAgentRuntimeConfig): Promise<string> {
     const reply = await this.customerChat?.reply(context.message.message, context, {
       name: config.defaultAgentName,
-      personaPrompt: config.defaultAgentPersonaPrompt
+      personaPrompt: config.defaultAgentPersonaPrompt,
+      businessContext: config.businessContext
     });
 
     return reply ?? createSalesOpeningReply(config.defaultAgentName);
@@ -177,12 +177,27 @@ export class DefaultAgentRuntime implements AgentRuntime {
     return missingSlots;
   }
 
-  private async extractValidSlots(text: string, requiredSlots: string[]): Promise<Record<string, unknown>> {
+  private getFlowSlots(flow: FlowDefinition): string[] {
+    return Object.values(flow.states)
+      .map((state) => state.slot)
+      .filter((slot): slot is string => slot !== undefined);
+  }
+
+  private shouldKeepActiveFlow(currentSlot: string | undefined, newSlots: Record<string, unknown>): boolean {
+    if (currentSlot === undefined) return false;
+    return newSlots[currentSlot] !== undefined && newSlots[currentSlot] !== null;
+  }
+
+  private async extractValidSlots(
+    text: string,
+    requiredSlots: string[],
+    currentSlot?: string | undefined
+  ): Promise<Record<string, unknown>> {
     if (requiredSlots.length === 0) {
       return {};
     }
 
-    const extracted = await this.slots.extractSlots(text, requiredSlots);
+    const extracted = await this.slots.extractSlots(text, requiredSlots, currentSlot);
     const validation = this.slots.validateSlots(extracted);
 
     if (!validation.valid) {

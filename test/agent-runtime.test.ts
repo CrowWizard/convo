@@ -146,6 +146,12 @@ describe("DefaultAgentRuntime", () => {
 
   it("passes tenant agent persona to sales customer chat", async () => {
     const store = new InMemoryTenantConfigStore();
+    store.tenants.set("tenant-1", {
+      id: "tenant-1",
+      name: "汪总灭鼠服务",
+      status: "active",
+      settings: { businessContext: "主营商铺灭鼠和上门勘察服务。" }
+    });
     store.agents.set("tenant-1", {
       tenantId: "tenant-1",
       agentId: "sales-900",
@@ -157,14 +163,15 @@ describe("DefaultAgentRuntime", () => {
     });
     const resolver = new StoreBackedTenantRuntimeConfigResolver(store);
     const agent = new DefaultAgentRuntime(resolver, new SlotManager(), {
-      reply: async (_text, _context, salesAgent) => `${salesAgent?.name}:${salesAgent?.personaPrompt}`
+      reply: async (_text, _context, salesAgent) =>
+        `${salesAgent?.name}:${salesAgent?.personaPrompt}:${salesAgent?.businessContext}`
     });
     const incoming = message("你是谁");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
 
     await expect(agent.decide(context)).resolves.toEqual({
-      decisions: [{ type: "reply", reply: "客服 900:只用极简风回答。" }]
+      decisions: [{ type: "reply", reply: "客服 900:只用极简风回答。:主营商铺灭鼠和上门勘察服务。" }]
     });
   });
 });

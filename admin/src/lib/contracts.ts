@@ -337,6 +337,37 @@ export const tenantBusinessContextInputSchema = z.object({ businessContext: z.st
 export type TenantBusinessContext = z.infer<typeof tenantBusinessContextSchema>;
 export type TenantBusinessContextInput = z.infer<typeof tenantBusinessContextInputSchema>;
 
+export const tenantDialogueSettingsSchema = z.object({
+  tenantId: z.string(),
+  greetingReply: z.string(),
+  identityReplyTemplate: z.string(),
+  askCustomerLastNamePrompt: z.string(),
+  customerTitleSuffix: z.string(),
+  collectCustomerLastName: z.boolean(),
+  updatedAt: z.string()
+});
+
+export const tenantDialogueSettingsInputSchema = tenantDialogueSettingsSchema.omit({ tenantId: true, updatedAt: true });
+
+export const tenantTestMessageInputSchema = z.object({
+  message: z.string().min(1),
+  sessionId: z.string().min(1).optional()
+});
+
+export const tenantTestMessageResultSchema = z.object({
+  ok: z.boolean(),
+  tenantId: z.string(),
+  sessionId: z.string(),
+  reply: z.string(),
+  state: z.record(z.unknown()),
+  latencyMs: z.number()
+});
+
+export type TenantDialogueSettings = z.infer<typeof tenantDialogueSettingsSchema>;
+export type TenantDialogueSettingsInput = z.infer<typeof tenantDialogueSettingsInputSchema>;
+export type TenantTestMessageInput = z.infer<typeof tenantTestMessageInputSchema>;
+export type TenantTestMessageResult = z.infer<typeof tenantTestMessageResultSchema>;
+
 /* ------------------------------ conversations ------------------------------- */
 
 export const conversationSummarySchema = z.object({

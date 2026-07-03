@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "./tool.js";
 import type { ProductCatalog, ProductEntry } from "../catalog/product-catalog.js";
-import type { RuntimeContext } from "../runtime/runtime-context.js";
 
 const searchProductsInputSchema = z.object({
   query: z.string().min(1).describe("搜索关键词，如产品名、规格、品类"),
@@ -14,19 +12,6 @@ const formatProductReplyInputSchema = z.object({
   products: z.array(z.record(z.unknown())).describe("产品列表"),
   quantity_hint: z.string().optional(),
   template: z.string().optional().describe("自定义模板，用 {{field}} 引用字段"),
-});
-
-const createOrderInputSchema = z.object({
-  product_id: z.string().min(1).describe("产品ID"),
-  product_spec: z.string().min(1).describe("产品规格"),
-  expected_volume: z.string().optional().describe("预期量级"),
-  contact_info: z.string().min(1).describe("联系方式"),
-});
-
-const createTestQuotaInputSchema = z.object({
-  product_id: z.string().min(1).describe("产品ID"),
-  product_spec: z.string().min(1).describe("产品规格"),
-  usage_scenario: z.string().optional().describe("使用场景"),
 });
 
 export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
@@ -75,72 +60,7 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
         return { reply };
       },
     },
-    {
-      name: "createOrder",
-      description: "创建采购/下单记录，进入商务对接流程。",
-      schema: createOrderInputSchema,
-      execute: async (input, context) => {
-        const parsed = input as z.infer<typeof createOrderInputSchema>;
-        const product = await requireTenantProduct(catalog, context, parsed.product_id);
-
-        if (product === undefined) {
-          return productNotFound(parsed.product_id, context.session.tenantId);
-        }
-
-        return {
-          success: true,
-          orderId: `ORD-${randomUUID()}`,
-          tenantId: context.session.tenantId,
-          productId: parsed.product_id,
-          productName: product.name,
-          productSpec: parsed.product_spec,
-          volume: parsed.expected_volume,
-          contact: parsed.contact_info,
-        };
-      },
-    },
-    {
-      name: "createTestQuota",
-      description: "为客户创建免费测试额度。",
-      schema: createTestQuotaInputSchema,
-      execute: async (input, context) => {
-        const parsed = input as z.infer<typeof createTestQuotaInputSchema>;
-        const product = await requireTenantProduct(catalog, context, parsed.product_id);
-
-        if (product === undefined) {
-          return productNotFound(parsed.product_id, context.session.tenantId);
-        }
-
-        return {
-          success: true,
-          quotaId: `QUOTA-${randomUUID()}`,
-          tenantId: context.session.tenantId,
-          productId: parsed.product_id,
-          productName: product.name,
-          productSpec: parsed.product_spec,
-          message: `已为 ${parsed.product_spec} 开通测试额度，请查收。`,
-        };
-      },
-    },
   ];
-}
-
-async function requireTenantProduct(
-  catalog: ProductCatalog,
-  context: RuntimeContext,
-  productId: string
-): Promise<ProductEntry | undefined> {
-  return catalog.getById(context.session.tenantId, productId);
-}
-
-function productNotFound(productId: string, tenantId: string): Record<string, unknown> {
-  return {
-    success: false,
-    error: "product_not_found",
-    tenantId,
-    productId,
-    message: "当前租户下未找到该产品，无法继续处理。"
-  };
 }
 
 function formatProductSummary(p: ProductEntry): Record<string, unknown> {

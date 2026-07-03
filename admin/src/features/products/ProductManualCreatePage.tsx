@@ -214,47 +214,137 @@ export function ProductManualCreatePage() {
   );
 }
 
+type ParseSection = "main" | "fields" | "facts" | "pricing" | "details";
+
 function parseChineseText(value: string): Partial<ManualForm> {
   const result: Partial<ManualForm> = {};
   const serviceFields: string[] = [];
   const factLines: string[] = [];
-  let section: "fields" | "facts" | "main" | "pricing" = "main";
+  const descriptionLines: string[] = [];
+  let section: ParseSection = "main";
+  let sectionLabel = "基础信息";
+  let contextTitle = "";
 
   for (const rawLine of value.split(/\n+/)) {
-    const line = rawLine.trim().replace(/^[-•]\s*/, "");
+    const line = normalizeInputLine(rawLine);
     if (line.length === 0) continue;
-    if (/^(需要收集的信息|客户需提供信息)/.test(line)) { section = "fields"; continue; }
-    if (/^(客服可回复信息|详细信息)/.test(line)) { section = "facts"; continue; }
-    if (/^解决方案/.test(line)) { section = "facts"; continue; }
-    if (/^选项与报价/.test(line)) { section = "pricing"; continue; }
-    if (section === "fields") { serviceFields.push(line); continue; }
-    if (section === "facts") {
-      const matched = /^([^：:]+)[：:]\s*(.+)$/.exec(line);
-      if (matched && /说明|描述/.test(matched[1]) && result.description === undefined) result.description = matched[2].trim();
-      factLines.push(line);
+
+    const nextSection = parseSectionHeader(line);
+    if (nextSection !== undefined) {
+      section = nextSection.section;
+      sectionLabel = nextSection.label;
+      contextTitle = "";
       continue;
     }
 
-    const matched = /^([^：:]+)[：:]\s*(.+)$/.exec(line);
-    if (!matched) continue;
-    const key = matched[1].trim();
-    const fieldValue = matched[2].trim();
-    if (section === "pricing" && !/报价方式|库存|预约/.test(key)) {
-      factLines.push(line);
+    if (section === "fields") {
+      serviceFields.push(line);
       continue;
     }
-    if (/类型/.test(key)) result.itemType = /服务/.test(fieldValue) ? "service" : "product";
-    if (/分类/.test(key)) result.category = fieldValue;
-    if (/名称/.test(key)) result.name = fieldValue;
-    if (/规格/.test(key)) result.spec = fieldValue;
-    if (/报价|价格/.test(key)) result.price = fieldValue;
-    if (/预约|库存/.test(key)) result.stock = fieldValue;
-    if (/说明|描述/.test(key)) result.description = fieldValue;
+
+    const pair = parseKeyValue(line);
+
+    if (section === "main" && pair !== undefined && applyMainField(result, pair.key, pair.value)) {
+      continue;
+    }
+
+    if ((section === "details" || section === "main") && pair !== undefined && /说明|描述/.test(pair.key)) {
+      descriptionLines.push(pair.value);
+    }
+
+    if (section === "pricing" && pair !== undefined && /报价方式|价格/.test(pair.key)) {
+      result.price = pair.value;
+    }
+
+    if (section === "pricing" && pair !== undefined && /预约|库存/.test(pair.key)) {
+      result.stock = pair.value;
+    }
+
+    const fact = toFactLine(line, sectionLabel, contextTitle);
+    if (fact !== undefined) {
+      if (fact.factLine !== undefined) factLines.push(fact.factLine);
+      contextTitle = fact.contextTitle;
+    }
   }
 
-  if (serviceFields.length > 0) result.serviceFieldsText = serviceFields.join("\n");
-  if (factLines.length > 0) result.factsText = factLines.join("\n");
+  if (serviceFields.length > 0) result.serviceFieldsText = uniqueLines(serviceFields).join("\n");
+  if (factLines.length > 0) result.factsText = uniqueLines(factLines).join("\n");
+  if (descriptionLines.length > 0) result.description = uniqueLines(descriptionLines).join("\n");
   return result;
+}
+
+function normalizeInputLine(value: string): string {
+  return value.trim().replace(/^[-•]\s*/, "").replace(/[;；]\s*$/g, "").trim();
+}
+
+function parseSectionHeader(line: string): { section: ParseSection; label: string } | undefined {
+  const title = line.replace(/[：:]\s*$/g, "");
+  if (/^(需要收集的信息|客户需提供信息)$/.test(title)) return { section: "fields", label: title };
+  if (/^(选项与报价|报价规则|价格规则|耗材规则)$/.test(title)) return { section: "pricing", label: title };
+  if (/^(详细信息|服务范围|服务或商品范围|其他信息)$/.test(title)) return { section: "details", label: title };
+  if (/^(解决方案|客服可回复信息|报价方式|客服报价话术|多虫害报价话术)$/.test(title)) return { section: "facts", label: title };
+  return undefined;
+}
+
+function parseKeyValue(line: string): { key: string; value: string } | undefined {
+  const matched = /^([^：:]+)[：:]\s*(.*)$/.exec(line);
+  if (matched === null) return undefined;
+  return { key: matched[1].trim(), value: matched[2].trim() };
+}
+
+function applyMainField(result: Partial<ManualForm>, key: string, fieldValue: string): boolean {
+  if (fieldValue.length === 0) return false;
+  if (/^类型$/.test(key)) {
+    result.itemType = /服务/.test(fieldValue) ? "service" : "product";
+    return true;
+  }
+  if (/^分类$/.test(key)) {
+    result.category = fieldValue;
+    return true;
+  }
+  if (/^名称$/.test(key)) {
+    result.name = fieldValue;
+    return true;
+  }
+  if (/^规格$/.test(key)) {
+    result.spec = fieldValue;
+    return true;
+  }
+  if (/^(报价方式|价格)$/.test(key)) {
+    result.price = fieldValue;
+    return true;
+  }
+  if (/^(库存或预约状态|预约状态|库存)$/.test(key)) {
+    result.stock = fieldValue;
+    return true;
+  }
+  return false;
+}
+
+function toFactLine(
+  line: string,
+  sectionLabel: string,
+  contextTitle: string
+): { factLine: string | undefined; contextTitle: string } | undefined {
+  const pair = parseKeyValue(line);
+
+  if (pair === undefined) {
+    return { factLine: `${sectionLabel}：${line}`, contextTitle };
+  }
+
+  if (pair.value.length === 0) {
+    return { factLine: undefined, contextTitle: pair.key };
+  }
+
+  if (contextTitle.length > 0 && !/^(报价方式|库存或预约状态|库存|预约状态)$/.test(pair.key)) {
+    return { factLine: `${contextTitle} - ${pair.key}：${pair.value}`, contextTitle };
+  }
+
+  return { factLine: `${pair.key}：${pair.value}`, contextTitle };
+}
+
+function uniqueLines(lines: string[]): string[] {
+  return Array.from(new Set(lines.map((line) => line.trim()).filter(Boolean)));
 }
 
 function splitLines(value: string): string[] {

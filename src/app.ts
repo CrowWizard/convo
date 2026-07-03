@@ -29,7 +29,7 @@ export async function createApp(runtime: RuntimeService, options: CreateAppOptio
   await registerChatController(app, runtime);
 
   if (options.admin !== undefined) {
-    await registerAdminRoutes(app, options.admin);
+    await registerAdminRoutes(app, { ...options.admin, runtime });
     await registerChannelAdminRoutes(app, { db: options.admin.db });
     const productAdminOptions = options.admin.productImportQueue === undefined
       ? { db: options.admin.db }

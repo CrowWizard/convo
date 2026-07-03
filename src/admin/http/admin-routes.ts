@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Redis } from "ioredis";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -20,6 +20,7 @@ import {
   tenants
 } from "../../db/schema/index.js";
 import { flowDefinitionSchema, type FlowDefinition } from "../../flow/flow-types.js";
+import type { RuntimeService } from "../../runtime/runtime.service.js";
 import { createBuiltInTools } from "../../tools/built-in-tools.js";
 
 const SESSION_COOKIE = "convo_admin_session";
@@ -109,6 +110,17 @@ const providerConfigInputSchema = z.object({
 const llmTestInputSchema = z.object({ text: z.string().min(1), slots: z.array(z.string()) }).strict();
 const knowledgeTestInputSchema = z.object({ query: z.string().min(1) }).strict();
 const tenantBusinessContextInputSchema = z.object({ businessContext: z.string().max(8_000).default("") }).strict();
+const tenantDialogueSettingsInputSchema = z.object({
+  greetingReply: z.string().min(1).max(2_000),
+  identityReplyTemplate: z.string().min(1).max(500),
+  askCustomerLastNamePrompt: z.string().max(500),
+  customerTitleSuffix: z.string().min(1).max(10),
+  collectCustomerLastName: z.boolean()
+}).strict();
+const tenantTestMessageInputSchema = z.object({
+  message: z.string().min(1).max(2_000),
+  sessionId: z.string().min(1).optional()
+}).strict();
 
 const toolCreateInputSchema = z.object({
   name: z.string().min(1),
@@ -120,6 +132,7 @@ const toolTestInputSchema = z.object({ input: z.record(z.unknown()) }).strict();
 type AdminRoutesOptions = {
   db: AppDatabase;
   redisUrl: string;
+  runtime?: RuntimeService;
 };
 
 type AdminRole = "platform_admin" | "tenant_admin";
@@ -148,7 +161,7 @@ class HttpError extends Error {
 }
 
 export async function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOptions): Promise<void> {
-  const { db, redisUrl } = options;
+  const { db, redisUrl, runtime } = options;
 
   app.post("/api/admin/auth/login", route(async (request, reply) => {
     assertJsonRequest(request);
@@ -391,6 +404,76 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     return mapTenantBusinessContext(requireRow(rows[0], "tenant_not_found", "租户不存在"));
   }));
 
+  app.get("/api/admin/tenant-test/settings", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    await ensureDefaultGreetingFlow(db, tenantId, false);
+    const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    return mapTenantDialogueSettings(requireRow(rows[0], "tenant_not_found", "租户不存在"));
+  }));
+
+  app.put("/api/admin/tenant-test/settings", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(tenantDialogueSettingsInputSchema, request.body);
+    await updateTenantSettings(db, tenantId, input);
+    await upsertPublishedGreetingFlow(db, tenantId, input.greetingReply);
+    const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    return mapTenantDialogueSettings(requireRow(rows[0], "tenant_not_found", "租户不存在"));
+  }));
+
+  app.post("/api/admin/tenant-test/messages", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(tenantTestMessageInputSchema, request.body);
+    if (runtime === undefined) throw new HttpError(503, "runtime_unavailable", "运行时服务不可用");
+    const sessionId = input.sessionId ?? `admin-test:${actor.id}:${randomUUID()}`;
+    const startedAt = Date.now();
+    const result = await runtime.handleMessage({
+      tenantId,
+      channel: "admin-test",
+      userId: `admin-test:${actor.id}`,
+      sessionId,
+      message: input.message,
+      metadata: { isTest: true, source: "admin", accountId: actor.id }
+    });
+
+    return {
+      ok: true,
+      tenantId,
+      sessionId,
+      reply: result.reply,
+      state: result.state,
+      latencyMs: Date.now() - startedAt
+    };
+  }));
+
+  app.get("/api/admin/tenant-test/conversations", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const rows = await db.select().from(conversations).where(and(
+      eq(conversations.tenantId, tenantId),
+      eq(conversations.channel, "admin-test")
+    )).orderBy(desc(conversations.updatedAt)).limit(20);
+
+    return rows.map((row) => ({
+      id: row.id,
+      tenantId: row.tenantId,
+      userId: row.userId,
+      status: "test",
+      flowName: null,
+      intent: null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString()
+    }));
+  }));
+
   app.post("/api/admin/tenants/:id/test", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
@@ -553,7 +636,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     await db.insert(tenantIntentVersions).values({
       tenantId,
       version,
-      status: "draft",
+      status: "published",
       projectDescription: input.intento.projectDescription,
       intents: input.rules.map((rule) => {
         const examples = rule.examples ?? [];
@@ -565,7 +648,8 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
           examples,
           dataAttributes: []
         };
-      })
+      }),
+      publishedAt: new Date()
     });
     await stopPublishedFlowsForIntents(db, tenantId, removedIntentCodes);
     await updateTenantSettings(db, tenantId, { adapterBinding: input.defaultAdapter });
@@ -703,8 +787,11 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     if (actor === undefined) return undefined;
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), false);
     const rows = tenantId === undefined
-      ? await db.select().from(conversations).orderBy(desc(conversations.updatedAt)).limit(50)
-      : await db.select().from(conversations).where(eq(conversations.tenantId, tenantId)).orderBy(desc(conversations.updatedAt)).limit(50);
+      ? await db.select().from(conversations).where(ne(conversations.channel, "admin-test")).orderBy(desc(conversations.updatedAt)).limit(50)
+      : await db.select().from(conversations).where(and(
+        eq(conversations.tenantId, tenantId),
+        ne(conversations.channel, "admin-test")
+      )).orderBy(desc(conversations.updatedAt)).limit(50);
     const result = [];
     for (const row of rows) {
       const latestFlow = await db.select().from(flowResults).where(eq(flowResults.conversationId, row.id)).orderBy(desc(flowResults.createdAt)).limit(1);
@@ -1004,6 +1091,66 @@ function mapTenantBusinessContext(row: typeof tenants.$inferSelect) {
     tenantId: row.id,
     businessContext: typeof settings.businessContext === "string" ? settings.businessContext : "",
     updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+function mapTenantDialogueSettings(row: typeof tenants.$inferSelect) {
+  const settings = dialogueSettingsFromRecord(toRecord(row.settings));
+
+  return {
+    tenantId: row.id,
+    ...settings,
+    updatedAt: row.updatedAt.toISOString()
+  };
+}
+
+function dialogueSettingsFromRecord(settings: Record<string, unknown>) {
+  return {
+    greetingReply: stringSetting(settings.greetingReply, "您好，我是您的专属客服，很高兴为您服务。"),
+    identityReplyTemplate: stringSetting(settings.identityReplyTemplate, "我是{{agentName}}"),
+    askCustomerLastNamePrompt: stringSetting(settings.askCustomerLastNamePrompt, "顺便问下老板贵姓？"),
+    customerTitleSuffix: stringSetting(settings.customerTitleSuffix, "总"),
+    collectCustomerLastName: typeof settings.collectCustomerLastName === "boolean" ? settings.collectCustomerLastName : true
+  };
+}
+
+function stringSetting(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+async function ensureDefaultGreetingFlow(db: AppDatabase, tenantId: string, overwrite: boolean): Promise<void> {
+  const rows = await db.select().from(tenantFlowVersions).where(and(
+    eq(tenantFlowVersions.tenantId, tenantId),
+    eq(tenantFlowVersions.flowName, "greeting"),
+    eq(tenantFlowVersions.status, "published")
+  )).limit(1);
+
+  if (rows[0] !== undefined && !overwrite) return;
+  const tenantRows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  const tenant = requireRow(tenantRows[0], "tenant_not_found", "租户不存在");
+  await upsertPublishedGreetingFlow(db, tenantId, dialogueSettingsFromRecord(toRecord(tenant.settings)).greetingReply);
+}
+
+async function upsertPublishedGreetingFlow(db: AppDatabase, tenantId: string, greetingReply: string): Promise<void> {
+  const definition = createGreetingFlowDefinition(greetingReply);
+  await db.insert(tenantFlowVersions).values({
+    tenantId,
+    flowName: "greeting",
+    version: await nextFlowVersion(db, tenantId, "greeting"),
+    status: "published",
+    definition,
+    publishedAt: new Date()
+  });
+}
+
+function createGreetingFlowDefinition(greetingReply: string): FlowDefinition {
+  return {
+    name: "greeting",
+    intent: "greeting",
+    initial_state: "done",
+    states: {
+      done: { prompt: greetingReply, terminal: true }
+    }
   };
 }
 

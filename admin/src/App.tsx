@@ -22,6 +22,7 @@ import { ProductManualCreatePage } from "./features/products/ProductManualCreate
 import { ProductTemplatePage } from "./features/products/ProductTemplatePage";
 import { ChannelsPage } from "./features/channels/ChannelsPage";
 import { BusinessContextPage } from "./features/tenant-context/BusinessContextPage";
+import { TenantTestPage } from "./features/testing/TenantTestPage";
 import { useActiveTenant } from "./lib/use-tenant";
 
 export default function App() {
@@ -41,6 +42,7 @@ export default function App() {
               <Route path="/products/:id" element={<TenantOnly><ProductDetailPage /></TenantOnly>} />
               <Route path="/product-templates" element={<PlatformOnly><ProductTemplatePage /></PlatformOnly>} />
               <Route path="/channels" element={<ChannelsPage />} />
+              <Route path="/test" element={<TenantOnly><TenantTestPage /></TenantOnly>} />
               <Route path="/business-context" element={<TenantOnly><BusinessContextPage /></TenantOnly>} />
               <Route path="/flows" element={<TenantOnly><FlowsPage /></TenantOnly>} />
               <Route path="/flows/:id" element={<TenantOnly><FlowDetailPage /></TenantOnly>} />

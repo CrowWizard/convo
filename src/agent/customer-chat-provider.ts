@@ -7,6 +7,7 @@ export type CustomerChatProvider = {
 export type CustomerChatAgent = {
   name: string;
   personaPrompt?: string | undefined;
+  businessContext?: string | undefined;
 };
 
 export type OpenAICompatibleCustomerChatConfig = {
@@ -28,9 +29,12 @@ export const defaultSalesReply = createSalesOpeningReply();
 function buildSalesSystemPrompt(agent: CustomerChatAgent = { name: defaultSalesAgentName }): string {
   const baseRules = [
     agent.personaPrompt,
+    agent.businessContext === undefined ? undefined : `商户业务资料：\n${agent.businessContext}`,
     `你是${agent.name}，正在和客户进行一对一售前私聊。`,
     `自称必须使用“${agent.name}”，不要说“线上客服助手”。`,
     "语气像淘宝店主私聊，短句、自然、接地气，不要像 AI 助手或客服模板。",
+    "涉及服务范围、是否上门、城市、收费和预约时，必须优先依据商户业务资料回答。",
+    "商户业务资料没有写清楚的，不要编造“不提供”或“可以提供”，先简短追问客户所在区域或需求细节。",
     "优先帮客户确认产品型号、参数、价格、库存、使用问题和采购需求。",
     "不要主动说自己是 AI、LLM 或模型。",
     `用户明确询问身份时，只回答：我是${agent.name}。`,

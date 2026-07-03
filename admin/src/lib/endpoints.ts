@@ -11,6 +11,8 @@ import {
   knowledgeTestInputSchema, providerTestResultSchema,
   tenantDetailSchema, tenantSaveInputSchema, tenantSummarySchema, tenantTestResultSchema,
   tenantBusinessContextInputSchema, tenantBusinessContextSchema,
+  tenantDialogueSettingsInputSchema, tenantDialogueSettingsSchema,
+  tenantTestMessageInputSchema, tenantTestMessageResultSchema,
   conversationEventSchema, conversationSummarySchema,
   productApplyResultSchema, productImportCapabilitySchema, productImportJobSchema,
   productImportPreviewItemSchema, productImportSourceInputSchema, productImportSourceSchema,
@@ -24,6 +26,7 @@ import {
   type ToolDefinition, type ToolTestResult,
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
   type TenantSummary, type TenantDetail, type TenantTestResult, type TenantBusinessContextInput,
+  type TenantDialogueSettingsInput, type TenantTestMessageInput, type TenantTestMessageResult,
   type ConversationSummary, type ConversationEvent,
   type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductManualTemplateInput,
@@ -123,6 +126,14 @@ export const adminEndpoints = {
     api.get(withTenant("/tenant-context", tenantId), tenantBusinessContextSchema, signal),
   putTenantBusinessContext: (input: TenantBusinessContextInput, tenantId?: string) =>
     api.put(withTenant("/tenant-context", tenantId), tenantBusinessContextSchema, tenantBusinessContextInputSchema.parse(input)),
+  getTenantDialogueSettings: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/tenant-test/settings", tenantId), tenantDialogueSettingsSchema, signal),
+  putTenantDialogueSettings: (input: TenantDialogueSettingsInput, tenantId?: string) =>
+    api.put(withTenant("/tenant-test/settings", tenantId), tenantDialogueSettingsSchema, tenantDialogueSettingsInputSchema.parse(input)),
+  sendTenantTestMessage: (input: TenantTestMessageInput, tenantId?: string) =>
+    api.post(withTenant("/tenant-test/messages", tenantId), tenantTestMessageResultSchema, tenantTestMessageInputSchema.parse(input)),
+  listTenantTestConversations: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/tenant-test/conversations", tenantId), optionalArray(z.array(conversationSummarySchema)), signal),
 
   /* conversations (read-only minimal replay) */
   listConversations: (tenantId: string | undefined, signal?: AbortSignal) => {
@@ -216,7 +227,7 @@ export type {
   IntentRouting, IntentRecognizeResult,
   ToolDefinition, ToolTestResult,
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
-  TenantSummary, TenantDetail, TenantTestResult,
+  TenantSummary, TenantDetail, TenantTestResult, TenantTestMessageResult,
   ConversationSummary, ConversationEvent,
   Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig,
   HealthStatus, Overview

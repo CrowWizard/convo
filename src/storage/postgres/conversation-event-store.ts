@@ -15,8 +15,11 @@ export class PostgresConversationEventStore implements ConversationEventStore {
       tenantId: event.tenantId,
       userId: event.userId,
       channel: typeof event.payload.channel === "string" ? event.payload.channel : "unknown",
-      metadata: {}
-    }).onConflictDoNothing();
+      metadata: conversationMetadataFromEvent(event.payload)
+    }).onConflictDoUpdate({
+      target: conversations.id,
+      set: { updatedAt: new Date() }
+    });
 
     await this.db.insert(conversationEvents).values({
       tenantId: event.tenantId,
@@ -27,6 +30,14 @@ export class PostgresConversationEventStore implements ConversationEventStore {
       payload: event.payload
     });
   }
+}
+
+function conversationMetadataFromEvent(payload: Record<string, unknown>): Record<string, unknown> {
+  const metadata = typeof payload.metadata === "object" && payload.metadata !== null && !Array.isArray(payload.metadata)
+    ? payload.metadata as Record<string, unknown>
+    : {};
+
+  return metadata.isTest === true ? { isTest: true, source: metadata.source ?? "unknown" } : metadata;
 }
 
 export class InMemoryConversationEventStore implements ConversationEventStore {

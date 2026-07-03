@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Activity, Workflow, Route, Wrench, Cpu, BookOpen, Building2, Settings, PackageSearch, MessageSquare, FileText
+  LayoutDashboard, Activity, Workflow, Route, Wrench, Cpu, BookOpen, Building2, Settings, PackageSearch, MessageSquare, FileText, FlaskConical
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -31,6 +31,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { id: "overview", label: "概览", to: "/", icon: LayoutDashboard, description: "健康与运行指标" },
       { id: "conversations", label: "会话与事件", to: "/conversations", icon: Activity, description: "只读会话回放" },
+      { id: "tenant-test", label: "测试", to: "/test", icon: FlaskConical, description: "试聊与基础话术", roles: ["tenant_admin"] },
       { id: "products", label: "商品服务列表", to: "/products", icon: PackageSearch, description: "商品、服务目录与导入", roles: ["tenant_admin"] },
       { id: "product-templates", label: "商品服务模板", to: "/product-templates", icon: PackageSearch, description: "维护全局商品服务模板", roles: ["platform_admin"] }
     ]
@@ -45,7 +46,7 @@ export const navGroups: NavGroup[] = [
       { id: "tools", label: "工具", to: "/tools", icon: Wrench, description: "工具列表与试运行", roles: ["tenant_admin"] },
       { id: "providers-llm", label: "槽位提取服务", to: "/providers/llm", icon: Cpu, description: "槽位提取配置", roles: ["platform_admin"] },
       { id: "providers-knowledge", label: "知识检索服务", to: "/providers/knowledge", icon: BookOpen, description: "检索配置", roles: ["platform_admin"] },
-      { id: "channels", label: "渠道", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置" }
+      { id: "channels", label: "渠道", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置", roles: ["tenant_admin"] }
     ]
   },
   {

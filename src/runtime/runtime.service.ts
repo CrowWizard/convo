@@ -14,8 +14,18 @@ import { ToolExecutor } from "../tools/tool-executor.js";
 import type { ConversationEventType } from "../types/events.js";
 import type { IncomingMessage } from "../types/message.js";
 import type { RuntimeReply } from "../types/reply.js";
+import { defaultSalesAgentName } from "../agent/customer-chat-provider.js";
 import { createRuntimeContext, createSessionState, type RuntimeContext } from "./runtime-context.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
+
+const SERVICE_CONTEXT_SLOTS = [
+  "service_need",
+  "service_address",
+  "place_type",
+  "area_size",
+  "expected_visit_time",
+  "contact_info"
+];
 
 export type RuntimeServiceDependencies = {
   sessions: SessionStore;
@@ -59,10 +69,47 @@ export class RuntimeService {
       settings: tenant?.settings ?? {}
     });
 
-    await this.record(context, "message_received", { channel: message.channel, message: message.message });
+    await this.record(context, "message_received", {
+      channel: message.channel,
+      message: message.message,
+      metadata: message.metadata
+    });
+
+    const policy = await this.resolveDialoguePolicy(context);
+    const collectedLastName = this.extractCustomerLastName(message.message);
+
+    if (collectedLastName !== undefined && context.session.slots.customer_last_name === undefined) {
+      context.session.slots.customer_last_name = collectedLastName;
+      await this.record(context, "slot_updated", { flowName: null, slots: { customer_last_name: collectedLastName } });
+
+      if (this.isOnlyCustomerLastName(message.message, collectedLastName)) {
+        await this.dependencies.sessions.saveSession(context.session);
+        const reply = `${collectedLastName}${policy.customerTitleSuffix}，后面我就这样称呼您。`;
+        await this.record(context, "reply_sent", { reply });
+
+        return {
+          reply,
+          state: this.toPublicState(context)
+        };
+      }
+    }
+
+    await this.extractMessageContextSlots(context);
+
+    if (this.isIdentityQuestion(message.message)) {
+      const reply = this.renderTemplate(policy.identityReplyTemplate, { agentName: policy.agentName });
+      await this.dependencies.sessions.saveSession(context.session);
+      await this.record(context, "reply_sent", { reply });
+
+      return {
+        reply,
+        state: this.toPublicState(context)
+      };
+    }
 
     const plan = await this.dependencies.agent.decide(context);
-    const reply = await this.executePlan(plan, context);
+    let reply = await this.executePlan(plan, context);
+    reply = this.applyCustomerLastNamePrompt(reply, context, policy, collectedLastName);
     await this.dependencies.sessions.saveSession(context.session);
     await this.record(context, "reply_sent", { reply });
 
@@ -120,6 +167,30 @@ export class RuntimeService {
     }
   }
 
+  private async extractMessageContextSlots(context: RuntimeContext): Promise<void> {
+    const currentSlot = await this.getCurrentActiveSlot(context);
+    const extracted = await this.extractValidSlots(context.message.message, SERVICE_CONTEXT_SLOTS, currentSlot);
+
+    if (Object.keys(extracted).length === 0) return;
+
+    const activeFlow = context.session.activeFlow;
+
+    if (activeFlow !== undefined) {
+      await this.updateSlots(activeFlow.flowName, extracted, context);
+      return;
+    }
+
+    this.dependencies.slots.mergeSlots(context.session.slots, extracted);
+    await this.record(context, "slot_updated", { flowName: null, slots: extracted });
+  }
+
+  private async getCurrentActiveSlot(context: RuntimeContext): Promise<string | undefined> {
+    const activeFlow = context.session.activeFlow;
+    if (activeFlow === undefined) return undefined;
+    const flow = await this.getFlowDefinition(context.session.tenantId, activeFlow.flowName, activeFlow.flowVersion);
+    return flow?.states[activeFlow.currentState]?.slot;
+  }
+
   private async startFlow(decision: Extract<AgentDecision, { type: "start_flow" }>, context: RuntimeContext): Promise<string> {
     const flow = await this.getFlowDefinition(context.session.tenantId, decision.flowName);
     const flowVersion = await this.dependencies.tenantRuntime?.getPublishedFlowVersion(context.session.tenantId, decision.flowName);
@@ -132,11 +203,62 @@ export class RuntimeService {
     this.dependencies.fsm.startFlow(flow, context.session, flowVersion);
     await this.record(context, "flow_started", { flowName: flow.name, flowVersion, intent: flow.intent });
 
+    const inheritedSlots = this.pickSlotsForFlow(flow, context.session.slots);
+
+    if (Object.keys(inheritedSlots).length > 0) {
+      await this.updateSlots(flow.name, inheritedSlots, context);
+    }
+
     if (decision.initialSlots !== undefined && Object.keys(decision.initialSlots).length > 0) {
       await this.updateSlots(flow.name, decision.initialSlots, context);
     }
 
+    const missingSlots = this.getMissingSlots(flow, context.session.activeFlow?.slots ?? {});
+    const extractedSlots = await this.extractValidSlots(context.message.message, missingSlots, context.session.activeFlow?.currentState === undefined
+      ? undefined
+      : flow.states[context.session.activeFlow.currentState]?.slot);
+
+    if (Object.keys(extractedSlots).length > 0) {
+      await this.updateSlots(flow.name, extractedSlots, context);
+    }
+
     return this.runActiveFlow(flow, context);
+  }
+
+  private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {
+    const missingSlots: string[] = [];
+
+    for (const state of Object.values(flow.states)) {
+      if (state.slot !== undefined && (slots[state.slot] === undefined || slots[state.slot] === null)) {
+        missingSlots.push(state.slot);
+      }
+    }
+
+    return missingSlots;
+  }
+
+  private pickSlotsForFlow(flow: FlowDefinition, slots: Record<string, unknown>): Record<string, unknown> {
+    const flowSlots = new Set(Object.values(flow.states).map((state) => state.slot).filter((slot): slot is string => slot !== undefined));
+    const result: Record<string, unknown> = {};
+
+    for (const slot of flowSlots) {
+      if (slots[slot] !== undefined && slots[slot] !== null) {
+        result[slot] = slots[slot];
+      }
+    }
+
+    return result;
+  }
+
+  private async extractValidSlots(
+    text: string,
+    requiredSlots: string[],
+    currentSlot?: string | undefined
+  ): Promise<Record<string, unknown>> {
+    if (requiredSlots.length === 0) return {};
+    const extracted = await this.dependencies.slots.extractSlots(text, requiredSlots, currentSlot);
+    const validation = this.dependencies.slots.validateSlots(extracted);
+    return validation.valid ? extracted : {};
   }
 
   private async interruptFlow(decision: Extract<AgentDecision, { type: "interrupt_flow" }>, context: RuntimeContext): Promise<string> {
@@ -310,6 +432,82 @@ export class RuntimeService {
     });
   }
 
+  private async resolveDialoguePolicy(context: RuntimeContext): Promise<DialoguePolicy> {
+    const settings = context.tenant.settings;
+    const agentConfig = await this.dependencies.tenantRuntime?.resolveAgentConfig(context);
+    const agentName = agentConfig?.defaultAgentName ?? defaultSalesAgentName;
+
+    return {
+      agentName,
+      identityReplyTemplate: stringSetting(settings.identityReplyTemplate, "我是{{agentName}}"),
+      askCustomerLastNamePrompt: stringSetting(settings.askCustomerLastNamePrompt, "顺便问下老板贵姓？"),
+      customerTitleSuffix: stringSetting(settings.customerTitleSuffix, "总"),
+      collectCustomerLastName: booleanSetting(settings.collectCustomerLastName, this.dependencies.tenantRuntime !== undefined)
+    };
+  }
+
+  private applyCustomerLastNamePrompt(
+    reply: string,
+    context: RuntimeContext,
+    policy: DialoguePolicy,
+    collectedLastName: string | undefined
+  ): string {
+    if (!policy.collectCustomerLastName) return reply;
+    if (this.isPriceInquiry(context.message.message)) return reply;
+    if (context.session.slots.customer_last_name !== undefined) return reply;
+    if (collectedLastName !== undefined) return reply;
+    if (policy.askCustomerLastNamePrompt.length === 0) return reply;
+    if (context.session.metadata.customerLastNamePromptAsked === true) return reply;
+    context.session.metadata.customerLastNamePromptAsked = true;
+    return `${reply}\n\n${policy.askCustomerLastNamePrompt}`;
+  }
+
+  private isPriceInquiry(text: string): boolean {
+    return /(多少钱|怎么收费|怎么收|收费|价格|费用|报价|算.*价|便宜|优惠|打折|折扣|少点|贵了)/.test(text);
+  }
+
+  private isIdentityQuestion(text: string): boolean {
+    const normalized = text.replace(/[\s，。！？!?、,.]/g, "");
+    return /^(你是谁|你是什么|你是机器人吗|你是人工吗|你是什么客服|你叫什么|怎么称呼你)$/.test(normalized);
+  }
+
+  private extractCustomerLastName(text: string): string | undefined {
+    const normalized = text.trim().replace(/[\s，。！？!?、,.]/g, "");
+    const explicit = /(?:免贵)?(?:我)?姓([\u4e00-\u9fa5]{1,4})/.exec(normalized);
+
+    if (explicit !== null) {
+      return this.pickLikelyLastName(explicit[1]);
+    }
+
+    return this.isLikelyLastName(normalized) ? normalized : undefined;
+  }
+
+  private pickLikelyLastName(value: string | undefined): string | undefined {
+    if (value === undefined || value.length === 0) return undefined;
+    const compound = value.slice(0, 2);
+    if (this.isLikelyLastName(compound)) return compound;
+    const single = value.slice(0, 1);
+    return this.isLikelyLastName(single) ? single : undefined;
+  }
+
+  private isOnlyCustomerLastName(text: string, lastName: string): boolean {
+    const normalized = text.trim().replace(/[\s，。！？!?、,.]/g, "");
+    return new RegExp(`^(?:免贵)?(?:我)?姓${lastName}$`).test(normalized) || normalized === lastName;
+  }
+
+  private isLikelyLastName(value: string | undefined): value is string {
+    if (value === undefined) return false;
+    if (!/^[\u4e00-\u9fa5]{1,2}$/.test(value)) return false;
+    const compoundLastNames = new Set(["欧阳", "司马", "上官", "诸葛", "东方", "尉迟", "公孙", "慕容", "令狐", "宇文"]);
+    if (compoundLastNames.has(value)) return true;
+    if (value.length !== 1) return false;
+    return "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹母".includes(value);
+  }
+
+  private renderTemplate(template: string, values: Record<string, string>): string {
+    return template.replace(/{{\s*([A-Za-z0-9_]+)\s*}}/g, (_match, key: string) => values[key] ?? "");
+  }
+
   private async recordStateTransition(context: RuntimeContext, flow: FlowDefinition, result: FsmAdvanceResult): Promise<void> {
     await this.record(context, "state_transition", {
       flowName: flow.name,
@@ -373,6 +571,22 @@ export class RuntimeService {
       toolResults: context.temp.toolResults
     };
   }
+}
+
+type DialoguePolicy = {
+  agentName: string;
+  identityReplyTemplate: string;
+  askCustomerLastNamePrompt: string;
+  customerTitleSuffix: string;
+  collectCustomerLastName: boolean;
+};
+
+function stringSetting(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function booleanSetting(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
 }
 
 function isUuid(value: string): boolean {
