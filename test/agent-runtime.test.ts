@@ -8,12 +8,12 @@ import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-ru
 import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
 import { SlotManager } from "../src/slot/slot-manager.js";
 import { createRuntimeContext, createSessionState } from "../src/runtime/runtime-context.js";
-import { message } from "./helpers.js";
+import { message, testIntentDefinition } from "./helpers.js";
 
 describe("DefaultAgentRuntime", () => {
   it("continues active flow, starts recognized flow or replies", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
-    const agent = new DefaultAgentRuntime(flows, new RuleBasedIntentRecognitionAdapter(), new SlotManager());
+    const agent = new DefaultAgentRuntime(flows, testIntentAdapter(), new SlotManager());
     const incoming = message("我要退货");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
@@ -28,7 +28,7 @@ describe("DefaultAgentRuntime", () => {
 
   it("asks for missing slots without regex extraction", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
-    const agent = new DefaultAgentRuntime(flows, new RuleBasedIntentRecognitionAdapter(), new SlotManager());
+    const agent = new DefaultAgentRuntime(flows, testIntentAdapter(), new SlotManager());
     const incoming = message("AB-12345");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
@@ -42,7 +42,7 @@ describe("DefaultAgentRuntime", () => {
 
   it("interrupts active flow when a different intent is detected", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
-    const agent = new DefaultAgentRuntime(flows, new RuleBasedIntentRecognitionAdapter(), new SlotManager());
+    const agent = new DefaultAgentRuntime(flows, testIntentAdapter(), new SlotManager());
     const incoming = message("我想查询物流，订单 AB-12345");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
@@ -66,7 +66,7 @@ describe("DefaultAgentRuntime", () => {
 
   it("asks for missing slot when no extractor matches", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
-    const agent = new DefaultAgentRuntime(flows, new RuleBasedIntentRecognitionAdapter(), new SlotManager());
+    const agent = new DefaultAgentRuntime(flows, testIntentAdapter(), new SlotManager());
     const incoming = message("user@example.com");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
@@ -80,7 +80,7 @@ describe("DefaultAgentRuntime", () => {
 
   it("clears invalid active flow before routing the current message", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
-    const agent = new DefaultAgentRuntime(flows, new RuleBasedIntentRecognitionAdapter(), new SlotManager());
+    const agent = new DefaultAgentRuntime(flows, testIntentAdapter(), new SlotManager());
     const incoming = message("我要退货");
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
@@ -175,3 +175,10 @@ describe("DefaultAgentRuntime", () => {
     });
   });
 });
+
+function testIntentAdapter(): RuleBasedIntentRecognitionAdapter {
+  return new RuleBasedIntentRecognitionAdapter([
+    testIntentDefinition("return_product", ["退货", "退款"]),
+    testIntentDefinition("query_shipping", ["物流", "快递", "运单"])
+  ]);
+}

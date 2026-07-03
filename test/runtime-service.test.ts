@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTestRuntime, message } from "./helpers.js";
+import { createTestRuntime, message, testIntentDefinition } from "./helpers.js";
 import { DefaultAgentRuntime } from "../src/agent/default-agent-runtime.js";
 import { FsmEngine } from "../src/fsm/fsm-engine.js";
 import type { FlowDefinition } from "../src/flow/flow-types.js";
@@ -35,24 +35,22 @@ describe("RuntimeService", () => {
     expect(session?.activeFlow?.flowName).toBe("return_product");
   });
 
-  it("applies initial slots after starting a flow", async () => {
+  it("starts product flow without hardcoded product spec extraction", async () => {
     const { runtime, sessions } = await createTestRuntime();
 
     await runtime.handleMessage(message("Claude 有么"));
     const session = await sessions.loadSession("tenant-1", "session-1");
 
     expect(session?.activeFlow?.flowName).toBe("query_product");
-    expect(session?.activeFlow?.slots.product_spec).toBe("claude");
-    expect(session?.slots.product_spec).toBe("claude");
+    expect(session?.activeFlow?.slots.product_spec).toBeUndefined();
   });
 
-  it("returns product results immediately when product spec is recognized", async () => {
+  it("asks product spec when rule intent has no structured data", async () => {
     const { runtime } = await createTestRuntime();
 
     const result = await runtime.handleMessage(message("Claude 有么"));
 
-    expect(result.reply).toContain("Claude 测试通道");
-    expect(result.reply).not.toContain("请问您需要哪个模型通道");
+    expect(result.reply).toContain("请问您需要哪个模型通道");
   });
 
   it("replies to greetings", async () => {
@@ -158,23 +156,13 @@ describe("RuntimeService", () => {
     expect((result.state as { activeFlow: unknown }).activeFlow).toBeNull();
   });
 
-  it("appends last-name collection prompt to business replies", async () => {
+  it("does not append last-name collection prompt to greeting replies", async () => {
     const { runtime } = createTenantRuntime();
 
     const result = await runtime.handleMessage(message("你好", { tenantId: "tenant-a" }));
 
     expect(result.reply).toContain("租户 A 问候");
-    expect(result.reply).toContain("顺便问下老板贵姓？");
-  });
-
-  it("stores customer last name from short replies", async () => {
-    const { runtime, sessions } = createTenantRuntime();
-
-    const result = await runtime.handleMessage(message("我姓王", { tenantId: "tenant-a" }));
-    const session = await sessions.loadSession("tenant-a", "session-1");
-
-    expect(result.reply).toBe("王总，后面我就这样称呼您。");
-    expect(session?.slots.customer_last_name).toBe("王");
+    expect(result.reply).not.toContain("顺便问下老板贵姓？");
   });
 
   it("keeps service test context after collecting title, address, place type and area", async () => {
@@ -182,7 +170,7 @@ describe("RuntimeService", () => {
 
     const first = await runtime.handleMessage(message("我这边有很多老鼠，我要预约上门服务", { tenantId: "tenant-service" }));
     expect(first.reply).toContain("请发一下服务地址");
-    expect(first.reply).toContain("顺便问下老板贵姓？");
+    expect(first.reply).not.toContain("顺便问下老板贵姓？");
     expect(first.reply).not.toContain("请问需要处理哪类问题");
 
     const second = await runtime.handleMessage(message("免贵姓孟，灭鼠、灭蟑螂。两个", { tenantId: "tenant-service" }));
@@ -201,14 +189,13 @@ describe("RuntimeService", () => {
     expect(fifth.reply).not.toContain("地址");
 
     const session = await sessions.loadSession("tenant-service", "session-1");
-    expect(session?.slots.customer_last_name).toBe("孟");
+    expect(session?.slots.customer_last_name).toBeUndefined();
     expect(session?.activeFlow?.slots).toMatchObject({
       service_need: "灭鼠、灭蟑螂",
       service_address: "全通金融谷3楼 310",
       place_type: "公司",
       area_size: "30平方米"
     });
-    expect(session?.metadata.customerLastNamePromptAsked).toBe(true);
   });
 
   it("carries service inquiry context into appointment and later price follow-up", async () => {
@@ -240,7 +227,6 @@ describe("RuntimeService", () => {
 
     const session = await sessions.loadSession("tenant-service", "session-1");
     expect(session?.slots).toMatchObject({
-      customer_last_name: "母",
       service_need: "灭蟑螂",
       service_address: "浦东新区，高桥小区301",
       place_type: "住宅",
@@ -264,6 +250,13 @@ function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } =
   store.agents.set("tenant-b", defaultAgent("tenant-b", "客服 B"));
   store.flows.push(publishedFlow("tenant-a", greetingFlow("租户 A 问候"), 1));
   store.flows.push(publishedFlow("tenant-b", greetingFlow("租户 B 问候"), 1));
+  store.intents.set("tenant-a", publishedIntents("tenant-a", [
+    testIntentDefinition("greeting", ["你好", "问候"]),
+    testIntentDefinition("return_product", ["退货", "退款"])
+  ]));
+  store.intents.set("tenant-b", publishedIntents("tenant-b", [
+    testIntentDefinition("greeting", ["你好", "问候"])
+  ]));
 
   if (options.includeVersionedReturnFlow === true) {
     store.flows.push(publishedFlow("tenant-a", returnProductFlowV1, 1));
@@ -290,6 +283,16 @@ function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } =
     }),
     sessions,
     store
+  };
+}
+
+function publishedIntents(tenantId: string, intents: ReturnType<typeof testIntentDefinition>[]) {
+  return {
+    tenantId,
+    version: 1,
+    projectDescription: "",
+    intents,
+    publishedAt: new Date()
   };
 }
 

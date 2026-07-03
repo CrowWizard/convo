@@ -50,7 +50,14 @@ export async function createTestRuntime(): Promise<{
   const sessions = new InMemorySessionStore();
   const events = new InMemoryConversationEventStore();
   const flowResults = new InMemoryFlowResultStore();
-  const intents = new RuleBasedIntentRecognitionAdapter();
+  const intents = new RuleBasedIntentRecognitionAdapter([
+    testIntentDefinition("return_product", ["退货", "退款"]),
+    testIntentDefinition("query_shipping", ["物流", "快递", "运单"]),
+    testIntentDefinition("query_product", ["claude", "gpt", "gemini", "有货", "多少钱"]),
+    testIntentDefinition("greeting", ["你好", "介绍"]),
+    testIntentDefinition("request_test_quota", ["测试", "试用"]),
+    testIntentDefinition("bulk_order", ["下单", "采购", "量大"])
+  ]);
   const slots = new SlotManager();
   const knowledge = new InMemoryKnowledgeProvider();
   const runtime = new RuntimeService({
@@ -74,6 +81,17 @@ export async function createTestRuntime(): Promise<{
   });
 
   return { runtime, sessions, events, flowResults, flows };
+}
+
+export function testIntentDefinition(intentCode: string, keywords: string[]) {
+  return {
+    intentCode,
+    name: intentCode,
+    description: keywords.join(" "),
+    keywords,
+    examples: keywords,
+    dataAttributes: []
+  };
 }
 
 export function message(text: string, overrides: Partial<IncomingMessage> = {}): IncomingMessage {

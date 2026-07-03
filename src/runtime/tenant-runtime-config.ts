@@ -98,7 +98,7 @@ export class StoreBackedTenantRuntimeConfigResolver implements TenantRuntimeConf
       this.options.intentoModel === undefined ||
       this.options.intentoApiKey === undefined
     ) {
-      return new RuleBasedIntentRecognitionAdapter(intents.intents.map((intent) => intent.intentCode));
+      return new RuleBasedIntentRecognitionAdapter(intents.intents);
     }
 
     const config: ConstructorParameters<typeof IntentoAdapter>[0] = {

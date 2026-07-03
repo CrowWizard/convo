@@ -115,7 +115,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const mergedSlots = { ...activeFlow.slots, ...extracted, ...llmSlots };
     const newSlotsFromThisRound = { ...extracted, ...llmSlots };
 
-    if (intent !== undefined && intent.intent !== flow.intent && !this.shouldKeepActiveFlow(state.slot, newSlotsFromThisRound)) {
+    if (intent !== undefined && intent.intent !== flow.intent && !this.shouldKeepActiveFlow(newSlotsFromThisRound)) {
       const nextFlow = config.flows.getByIntent(intent.intent);
 
       if (nextFlow !== undefined) {
@@ -183,9 +183,8 @@ export class DefaultAgentRuntime implements AgentRuntime {
       .filter((slot): slot is string => slot !== undefined);
   }
 
-  private shouldKeepActiveFlow(currentSlot: string | undefined, newSlots: Record<string, unknown>): boolean {
-    if (currentSlot === undefined) return false;
-    return newSlots[currentSlot] !== undefined && newSlots[currentSlot] !== null;
+  private shouldKeepActiveFlow(newSlots: Record<string, unknown>): boolean {
+    return Object.keys(newSlots).length > 0;
   }
 
   private async extractValidSlots(

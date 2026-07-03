@@ -78,7 +78,7 @@ export class RuntimeService {
     const policy = await this.resolveDialoguePolicy(context);
     const collectedLastName = this.extractCustomerLastName(message.message);
 
-    if (collectedLastName !== undefined && context.session.slots.customer_last_name === undefined) {
+    if (policy.collectCustomerLastName && collectedLastName !== undefined && context.session.slots.customer_last_name === undefined) {
       context.session.slots.customer_last_name = collectedLastName;
       await this.record(context, "slot_updated", { flowName: null, slots: { customer_last_name: collectedLastName } });
 
@@ -442,7 +442,7 @@ export class RuntimeService {
       identityReplyTemplate: stringSetting(settings.identityReplyTemplate, "我是{{agentName}}"),
       askCustomerLastNamePrompt: stringSetting(settings.askCustomerLastNamePrompt, "顺便问下老板贵姓？"),
       customerTitleSuffix: stringSetting(settings.customerTitleSuffix, "总"),
-      collectCustomerLastName: booleanSetting(settings.collectCustomerLastName, this.dependencies.tenantRuntime !== undefined)
+      collectCustomerLastName: false
     };
   }
 
@@ -453,17 +453,12 @@ export class RuntimeService {
     collectedLastName: string | undefined
   ): string {
     if (!policy.collectCustomerLastName) return reply;
-    if (this.isPriceInquiry(context.message.message)) return reply;
     if (context.session.slots.customer_last_name !== undefined) return reply;
     if (collectedLastName !== undefined) return reply;
     if (policy.askCustomerLastNamePrompt.length === 0) return reply;
     if (context.session.metadata.customerLastNamePromptAsked === true) return reply;
     context.session.metadata.customerLastNamePromptAsked = true;
     return `${reply}\n\n${policy.askCustomerLastNamePrompt}`;
-  }
-
-  private isPriceInquiry(text: string): boolean {
-    return /(多少钱|怎么收费|怎么收|收费|价格|费用|报价|算.*价|便宜|优惠|打折|折扣|少点|贵了)/.test(text);
   }
 
   private isIdentityQuestion(text: string): boolean {
