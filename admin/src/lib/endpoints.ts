@@ -134,6 +134,8 @@ export const adminEndpoints = {
     api.post(withTenant("/tenant-test/messages", tenantId), tenantTestMessageResultSchema, tenantTestMessageInputSchema.parse(input)),
   listTenantTestConversations: (tenantId?: string, signal?: AbortSignal) =>
     api.get(withTenant("/tenant-test/conversations", tenantId), optionalArray(z.array(conversationSummarySchema)), signal),
+  deleteTenantTestConversation: (conversationId: string, tenantId?: string) =>
+    api.del(withTenant(`/tenant-test/conversations/${encodeURIComponent(conversationId)}`, tenantId), okSchema),
 
   /* conversations (read-only minimal replay) */
   listConversations: (tenantId: string | undefined, signal?: AbortSignal) => {

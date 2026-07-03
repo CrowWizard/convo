@@ -8,8 +8,10 @@ import type { ConversationEvent, TenantDialogueSettings, TenantTestMessageResult
 import { adminEndpoints } from "@/lib/endpoints";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
-import { MessageSquare, RefreshCw, Send } from "lucide-react";
+import { MessageSquare, RefreshCw, Send, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+
+const HISTORY_PAGE_SIZE = 5;
 
 type TestTurn = {
   message: string;
@@ -27,11 +29,13 @@ export function TenantTestPage() {
   );
   const send = useMutation<TenantTestMessageResult>();
   const save = useMutation<TenantDialogueSettings>();
+  const removeConversation = useMutation<{ ok: boolean }>();
   const [message, setMessage] = useState("你好");
   const [sessionId, setSessionId] = useState(() => createSessionId());
   const [draft, setDraft] = useState<TenantDialogueSettings | undefined>(undefined);
   const [currentTurns, setCurrentTurns] = useState<TestTurn[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<string | undefined>(undefined);
+  const [visibleHistoryTurns, setVisibleHistoryTurns] = useState(HISTORY_PAGE_SIZE);
   const selectedEvents = useAsync(
     (signal) => selectedConversationId === undefined
       ? Promise.resolve([])
@@ -52,6 +56,12 @@ export function TenantTestPage() {
 
   const canSend = message.trim().length > 0 && !send.submitting;
   const selectedTurns = useMemo(() => toTestTurns(selectedEvents.data ?? []), [selectedEvents.data]);
+  const visibleSelectedTurns = selectedTurns.slice(Math.max(0, selectedTurns.length - visibleHistoryTurns));
+  const canLoadMoreHistory = visibleSelectedTurns.length < selectedTurns.length;
+
+  useEffect(() => {
+    setVisibleHistoryTurns(HISTORY_PAGE_SIZE);
+  }, [selectedConversationId]);
 
   return (
     <>
@@ -137,21 +147,46 @@ export function TenantTestPage() {
                   ) : (
                     <div className="space-y-2">
                       {items.map((item) => (
-                        <button
+                        <div
                           key={item.id}
-                          type="button"
                           className="flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => setSelectedConversationId(item.id)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") setSelectedConversationId(item.id);
+                          }}
                         >
-                          <span className="flex items-center gap-2">
-                            <MessageSquare size={14} className="text-muted-foreground" />
+                          <span className="flex min-w-0 items-center gap-2">
+                            <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
                             <span className="font-mono text-xs">{item.id.slice(0, 8)}</span>
                           </span>
-                          <span className="text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</span>
-                        </button>
+                          <span className="flex items-center gap-2">
+                            <span className="text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</span>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-destructive hover:text-destructive"
+                              disabled={removeConversation.submitting}
+                              onClick={async (event) => {
+                                event.stopPropagation();
+                                const result = await removeConversation.submit(() =>
+                                  adminEndpoints.deleteTenantTestConversation(item.id, activeTenantId)
+                                );
+                                if (result === undefined) return;
+                                if (selectedConversationId === item.id) setSelectedConversationId(undefined);
+                                conversations.reload();
+                              }}
+                            >
+                              <Trash2 size={14} />
+                              删除
+                            </Button>
+                          </span>
+                        </div>
                       ))}
                     </div>
                   )}
+                  {removeConversation.error ? <p className="mt-2 text-xs text-destructive">{removeConversation.error.message}</p> : null}
 
                   {selectedConversationId !== undefined ? (
                     <div className="mt-4 rounded-lg border bg-muted/20 p-4">
@@ -167,9 +202,21 @@ export function TenantTestPage() {
                           <div className="space-y-3">
                             <div className="flex items-center justify-between gap-2">
                               <h3 className="text-sm font-medium">测试记录内容</h3>
-                              <span className="text-xs text-muted-foreground">{turns.length} 轮</span>
+                              <span className="text-xs text-muted-foreground">
+                                显示 {visibleSelectedTurns.length} / {turns.length} 轮
+                              </span>
                             </div>
-                            {turns.map((turn, index) => (
+                            {canLoadMoreHistory ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="w-full"
+                                onClick={() => setVisibleHistoryTurns((count) => count + HISTORY_PAGE_SIZE)}
+                              >
+                                继续加载 5 轮
+                              </Button>
+                            ) : null}
+                            {visibleSelectedTurns.map((turn, index) => (
                               <TestTurnView key={`${turn.sessionId}:${index}`} turn={turn} />
                             ))}
                           </div>

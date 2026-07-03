@@ -474,6 +474,25 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     }));
   }));
 
+  app.delete("/api/admin/tenant-test/conversations/:conversationId", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const conversationId = readParam(request, "conversationId");
+    const rows = await db.select().from(conversations).where(and(
+      eq(conversations.id, conversationId),
+      eq(conversations.tenantId, tenantId),
+      eq(conversations.channel, "admin-test")
+    )).limit(1);
+    requireRow(rows[0], "conversation_not_found", "测试记录不存在");
+
+    await db.delete(flowResults).where(eq(flowResults.conversationId, conversationId));
+    await db.delete(conversationEvents).where(eq(conversationEvents.conversationId, conversationId));
+    await db.delete(conversations).where(eq(conversations.id, conversationId));
+
+    return { ok: true };
+  }));
+
   app.post("/api/admin/tenants/:id/test", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;

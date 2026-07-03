@@ -228,3 +228,5 @@
 | 2026-07-03 13:41 CST | 收敛通用运行时代码，移除行业硬编码 | 已将 `RuleBasedIntentRecognitionAdapter` 改为基于租户已发布 intent definitions 的 `keywords/examples/name/description` 数据驱动匹配，`StoreBackedTenantRuntimeConfigResolver` 在规则降级时传入完整租户 intents；移除规则识别器中的除虫、质保、议价、价格、物流、商品等硬编码词。 |
 | 2026-07-03 13:42 CST | 关闭问姓流程并通用化 active Flow 保持策略 | 已将 `DefaultAgentRuntime` 的 `service_request/service_inquiry` 特判替换为“本轮只要填入任意 Flow slot 就保留当前 Flow”；`RuntimeService` 强制关闭自动问姓/称呼流程，不再受旧租户设置影响。`pnpm run build`、`pnpm run test:run`、`pnpm vitest run test/runtime-service.test.ts test/intent-routing.test.ts test/agent-runtime.test.ts`、`pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
 | 2026-07-03 13:49 CST | 删除问姓跳过逻辑中的业务词判断 | 已移除 `RuntimeService` 中不通用的 `isServiceInfoInquiry`、`isPriceInquiry` 和 `isGreeting` 判断；当前问姓流程整体关闭，后续如需恢复应走租户配置而非硬编码业务词。`pnpm run build`、`pnpm vitest run test/runtime-service.test.ts`、`git diff --check` 均通过。 |
+| 2026-07-03 13:58 CST | 调整测试页会话历史分页与删除 | 已将测试记录内容改为默认显示最新 5 轮，并支持每次继续加载 5 轮；新增仅允许删除 `admin-test` 测试记录的后端接口与前端删除按钮。 |
+| 2026-07-03 13:59 CST | 验证测试页调整 | `npm run build` 与 `npm run build`（admin 子项目）均通过。 |
