@@ -586,7 +586,7 @@ export type ProductSkuDetail = z.infer<typeof productSkuDetailSchema>;
 
 /* -------------------------------- channels --------------------------------- */
 
-export const channelTypeSchema = z.enum(["libredesk", "wecom_kf", "wechat_official", "telegram", "api"]);
+export const channelTypeSchema = z.enum(["libredesk", "feishu", "wecom_kf", "wechat_official", "telegram", "api"]);
 
 export const channelCapabilitySchema = z.object({
   channel: z.string(),
@@ -604,6 +604,11 @@ export const channelConfigSchema = z.object({
   config: z.record(z.unknown()),
   hasWebhookSecret: z.boolean(),
   hasApiCredentials: z.boolean(),
+  hasVerificationToken: z.boolean().optional(),
+  hasAppCredentials: z.boolean().optional(),
+  hasCallbackToken: z.boolean().optional(),
+  hasEncodingAesKey: z.boolean().optional(),
+  hasCorpCredentials: z.boolean().optional(),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable()
 });
@@ -616,10 +621,24 @@ export const channelSaveInputSchema = z.object({
   config: z.object({
     webhookSecret: z.string().optional(),
     clearWebhookSecret: z.boolean().optional(),
+    verificationToken: z.string().optional(),
+    clearVerificationToken: z.boolean().optional(),
     apiBaseUrl: z.string().url().optional(),
     apiKey: z.string().optional(),
     apiSecret: z.string().optional(),
     clearApiCredentials: z.boolean().optional(),
+    appId: z.string().optional(),
+    appSecret: z.string().optional(),
+    clearAppCredentials: z.boolean().optional(),
+    corpId: z.string().optional(),
+    corpSecret: z.string().optional(),
+    clearCorpCredentials: z.boolean().optional(),
+    callbackToken: z.string().optional(),
+    clearCallbackToken: z.boolean().optional(),
+    encodingAesKey: z.string().optional(),
+    clearEncodingAesKey: z.boolean().optional(),
+    openKfId: z.string().optional(),
+    receiveIdType: z.string().optional(),
     sendTimeoutMs: z.number().int().positive().optional(),
     extra: z.record(z.unknown()).default({})
   })

@@ -16,10 +16,24 @@ const channelSaveInputSchema = z.object({
   config: z.object({
     webhookSecret: z.string().optional(),
     clearWebhookSecret: z.boolean().optional(),
+    verificationToken: z.string().optional(),
+    clearVerificationToken: z.boolean().optional(),
     apiBaseUrl: z.string().url().optional(),
     apiKey: z.string().optional(),
     apiSecret: z.string().optional(),
     clearApiCredentials: z.boolean().optional(),
+    appId: z.string().optional(),
+    appSecret: z.string().optional(),
+    clearAppCredentials: z.boolean().optional(),
+    corpId: z.string().optional(),
+    corpSecret: z.string().optional(),
+    clearCorpCredentials: z.boolean().optional(),
+    callbackToken: z.string().optional(),
+    clearCallbackToken: z.boolean().optional(),
+    encodingAesKey: z.string().optional(),
+    clearEncodingAesKey: z.boolean().optional(),
+    openKfId: z.string().optional(),
+    receiveIdType: z.string().optional(),
     sendTimeoutMs: z.number().int().positive().optional(),
     extra: z.record(z.unknown()).default({})
   }).strict()
@@ -87,8 +101,8 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
       throw new HttpError(400, "channel_mismatch", "路径 channel 与请求体 channel 不一致");
     }
 
-    if (channel !== ChannelType.Libredesk) {
-      throw new HttpError(400, "channel_not_supported", "当前后台只支持配置 Libredesk，其他渠道即将支持");
+    if (channel !== ChannelType.Libredesk && channel !== ChannelType.Feishu && channel !== ChannelType.WecomKf) {
+      throw new HttpError(400, "channel_not_supported", "当前后台支持配置 Libredesk、飞书和企业微信客服，其他渠道即将支持");
     }
 
     const existingRows = await db.select().from(tenantChannelConfigs).where(and(
@@ -123,7 +137,8 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
 function channelCapabilities() {
   return [
     { channel: ChannelType.Libredesk, label: "Libredesk", enabled: true },
-    { channel: ChannelType.WecomKf, label: "企业微信客服", enabled: false, disabledReason: "即将支持" },
+    { channel: ChannelType.Feishu, label: "飞书", enabled: true },
+    { channel: ChannelType.WecomKf, label: "企业微信客服", enabled: true },
     { channel: ChannelType.WechatOfficial, label: "微信公众号", enabled: false, disabledReason: "即将支持" },
     { channel: "telegram", label: "Telegram", enabled: false, disabledReason: "即将支持" }
   ];
@@ -234,7 +249,29 @@ function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<
     next.webhookSecret = input.config.webhookSecret;
   }
 
+  if (input.config.clearVerificationToken === true) {
+    delete next.verificationToken;
+  } else if (input.config.verificationToken !== undefined && input.config.verificationToken.trim().length > 0) {
+    next.verificationToken = input.config.verificationToken;
+  }
+
+  if (input.config.clearCallbackToken === true) {
+    delete next.callbackToken;
+  } else if (input.config.callbackToken !== undefined && input.config.callbackToken.trim().length > 0) {
+    next.callbackToken = input.config.callbackToken;
+  }
+
+  if (input.config.clearEncodingAesKey === true) {
+    delete next.encodingAesKey;
+  } else if (input.config.encodingAesKey !== undefined && input.config.encodingAesKey.trim().length > 0) {
+    next.encodingAesKey = input.config.encodingAesKey;
+  }
+
   if (input.config.apiBaseUrl !== undefined) next.apiBaseUrl = input.config.apiBaseUrl;
+  if (input.config.openKfId !== undefined && input.config.openKfId.trim().length > 0) next.openKfId = input.config.openKfId;
+  if (input.config.receiveIdType !== undefined && input.config.receiveIdType.trim().length > 0) {
+    next.receiveIdType = input.config.receiveIdType;
+  }
   if (input.config.sendTimeoutMs !== undefined) next.sendTimeoutMs = input.config.sendTimeoutMs;
 
   if (input.config.clearApiCredentials === true) {
@@ -243,6 +280,22 @@ function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<
   } else {
     if (input.config.apiKey !== undefined && input.config.apiKey.trim().length > 0) next.apiKey = input.config.apiKey;
     if (input.config.apiSecret !== undefined && input.config.apiSecret.trim().length > 0) next.apiSecret = input.config.apiSecret;
+  }
+
+  if (input.config.clearAppCredentials === true) {
+    delete next.appId;
+    delete next.appSecret;
+  } else {
+    if (input.config.appId !== undefined && input.config.appId.trim().length > 0) next.appId = input.config.appId;
+    if (input.config.appSecret !== undefined && input.config.appSecret.trim().length > 0) next.appSecret = input.config.appSecret;
+  }
+
+  if (input.config.clearCorpCredentials === true) {
+    delete next.corpId;
+    delete next.corpSecret;
+  } else {
+    if (input.config.corpId !== undefined && input.config.corpId.trim().length > 0) next.corpId = input.config.corpId;
+    if (input.config.corpSecret !== undefined && input.config.corpSecret.trim().length > 0) next.corpSecret = input.config.corpSecret;
   }
 
   return next;
@@ -258,6 +311,11 @@ function defaultChannelConfig(tenantId: string, channel: ChannelType) {
     config: {},
     hasWebhookSecret: false,
     hasApiCredentials: false,
+    hasVerificationToken: false,
+    hasAppCredentials: false,
+    hasCallbackToken: false,
+    hasEncodingAesKey: false,
+    hasCorpCredentials: false,
     createdAt: null,
     updatedAt: null
   };
@@ -267,6 +325,10 @@ function mapChannelConfig(row: typeof tenantChannelConfigs.$inferSelect) {
   const config = toRecord(row.config);
   const apiKey = typeof config.apiKey === "string" && config.apiKey.length > 0;
   const apiSecret = typeof config.apiSecret === "string" && config.apiSecret.length > 0;
+  const appId = typeof config.appId === "string" && config.appId.length > 0;
+  const appSecret = typeof config.appSecret === "string" && config.appSecret.length > 0;
+  const corpId = typeof config.corpId === "string" && config.corpId.length > 0;
+  const corpSecret = typeof config.corpSecret === "string" && config.corpSecret.length > 0;
 
   return {
     tenantId: row.tenantId,
@@ -277,13 +339,28 @@ function mapChannelConfig(row: typeof tenantChannelConfigs.$inferSelect) {
     config: sanitizeConfig(config),
     hasWebhookSecret: typeof config.webhookSecret === "string" && config.webhookSecret.length > 0,
     hasApiCredentials: apiKey && apiSecret,
+    hasVerificationToken: typeof config.verificationToken === "string" && config.verificationToken.length > 0,
+    hasAppCredentials: appId && appSecret,
+    hasCallbackToken: typeof config.callbackToken === "string" && config.callbackToken.length > 0,
+    hasEncodingAesKey: typeof config.encodingAesKey === "string" && config.encodingAesKey.length > 0,
+    hasCorpCredentials: corpId && corpSecret,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
   };
 }
 
 function sanitizeConfig(config: Record<string, unknown>): Record<string, unknown> {
-  const { webhookSecret: _webhookSecret, apiKey: _apiKey, apiSecret: _apiSecret, ...rest } = config;
+  const {
+    webhookSecret: _webhookSecret,
+    verificationToken: _verificationToken,
+    apiKey: _apiKey,
+    apiSecret: _apiSecret,
+    appSecret: _appSecret,
+    corpSecret: _corpSecret,
+    callbackToken: _callbackToken,
+    encodingAesKey: _encodingAesKey,
+    ...rest
+  } = config;
   return rest;
 }
 

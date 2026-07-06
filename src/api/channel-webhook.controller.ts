@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ChannelRegistry } from "../channels/registry.js";
 import type { IncomingMessageQueue } from "../queue/message-queue.js";
 
@@ -7,7 +7,21 @@ export async function registerChannelWebhookController(
   channels: ChannelRegistry,
   queue: IncomingMessageQueue
 ): Promise<void> {
+  app.get("/api/channels/:channel/:tenantId/webhook", async (request, reply) => {
+    return handleChannelWebhook(request, reply, channels, queue);
+  });
+
   app.post("/api/channels/:channel/:tenantId/webhook", async (request, reply) => {
+    return handleChannelWebhook(request, reply, channels, queue);
+  });
+}
+
+async function handleChannelWebhook(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  channels: ChannelRegistry,
+  queue: IncomingMessageQueue
+) {
     const params = request.params as { channel?: string; tenantId?: string };
     const channel = typeof params.channel === "string" ? params.channel : "";
     const routeTenantId = typeof params.tenantId === "string" ? params.tenantId : "";
@@ -28,6 +42,7 @@ export async function registerChannelWebhookController(
       const verification = await adapter.verify({
         tenantId: routeTenantId,
         headers: request.headers,
+        query: request.query,
         body: request.body,
         rawBody,
         log: request.log
@@ -36,6 +51,18 @@ export async function registerChannelWebhookController(
       if (verification === null) {
         request.log.warn({ channel }, "channel webhook rejected by verification");
         return reply.status(401).send({ error: "invalid_signature" });
+      }
+
+      if (verification.challenge !== undefined) {
+        request.log.info({ channel, tenantId: verification.tenantId }, "channel webhook challenge accepted");
+        return reply.status(200).send(verification.challenge);
+      }
+
+      const challenge = readFeishuChallenge(channel, request.body);
+
+      if (challenge !== undefined) {
+        request.log.info({ channel, tenantId: verification.tenantId }, "channel webhook challenge accepted");
+        return reply.status(200).send({ challenge });
       }
 
       const messages = await adapter.normalize(verification.tenantId, request.body);
@@ -61,7 +88,15 @@ export async function registerChannelWebhookController(
       request.log.error({ error }, "channel webhook failed");
       return reply.status(503).send({ error: "channel_webhook_unavailable" });
     }
-  });
+}
+
+function readFeishuChallenge(channel: string, body: unknown): string | undefined {
+  if (channel !== "feishu" || typeof body !== "object" || body === null || Array.isArray(body)) {
+    return undefined;
+  }
+
+  const value = (body as Record<string, unknown>).challenge;
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 async function enqueueWithTimeout(

@@ -3,7 +3,7 @@ import type { ChannelType, NormalizedIncomingMessage, OutboundMessage } from "..
 export interface ChannelAdapter {
   readonly channel: ChannelType;
 
-  verify(request: unknown): Promise<{ tenantId: string } | null>;
+  verify(request: unknown): Promise<{ tenantId: string; challenge?: string | undefined } | null>;
 
   normalize(tenantId: string, payload: unknown): Promise<NormalizedIncomingMessage[]>;
 

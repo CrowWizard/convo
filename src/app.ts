@@ -63,4 +63,12 @@ function registerRawJsonBodyParser(app: FastifyInstance): void {
       done(error instanceof Error ? error : new Error("Invalid JSON body"));
     }
   });
+
+  for (const contentType of ["text/xml", "application/xml"]) {
+    app.addContentTypeParser(contentType, { parseAs: "buffer" }, (request, body, done) => {
+      const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
+      (request as RequestWithRawBody).rawBody = rawBody;
+      done(null, rawBody.toString("utf8"));
+    });
+  }
 }

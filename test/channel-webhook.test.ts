@@ -102,6 +102,58 @@ describe("ChannelWebhookController", () => {
     await app.close();
   });
 
+  it("should return Feishu challenge without enqueueing message", async () => {
+    const registry = new ChannelRegistry();
+    registry.register({
+      channel: ChannelType.Feishu,
+      verify: async () => ({ tenantId: "t1" }),
+      normalize: async () => {
+        throw new Error("challenge should not normalize");
+      },
+      send: async () => {}
+    });
+
+    const queue = new InMemoryQueue();
+    const app = Fastify({ logger: false });
+    await registerChannelWebhookController(app, registry, queue);
+    await app.ready();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/channels/feishu/t1/webhook",
+      payload: { type: "url_verification", token: "token", challenge: "challenge-value" }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ challenge: "challenge-value" });
+    expect(queue.messages).toEqual([]);
+    await app.close();
+  });
+
+  it("should return adapter challenge for GET webhook verification", async () => {
+    const registry = new ChannelRegistry();
+    registry.register({
+      channel: ChannelType.WecomKf,
+      verify: async () => ({ tenantId: "t1", challenge: "plain-challenge" }),
+      normalize: async () => {
+        throw new Error("challenge should not normalize");
+      },
+      send: async () => {}
+    });
+
+    const queue = new InMemoryQueue();
+    const app = Fastify({ logger: false });
+    await registerChannelWebhookController(app, registry, queue);
+    await app.ready();
+
+    const response = await app.inject({ method: "GET", url: "/api/channels/wecom_kf/t1/webhook" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe("plain-challenge");
+    expect(queue.messages).toEqual([]);
+    await app.close();
+  });
+
   it("should return 503 when enqueue fails", async () => {
     const registry = new ChannelRegistry();
     const { adapter } = createRecordingAdapter(ChannelType.Libredesk);

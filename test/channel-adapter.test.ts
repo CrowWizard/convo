@@ -1,6 +1,8 @@
-import { createHmac } from "node:crypto";
+import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FeishuAdapter } from "../src/channels/feishu/feishu.adapter.js";
 import { LibredeskAdapter } from "../src/channels/libredesk/libredesk.adapter.js";
+import { WecomKfAdapter } from "../src/channels/wecom-kf/wecom-kf.adapter.js";
 import { createChannelRegistry } from "../src/channels/channel-container.js";
 import { ChannelRegistry } from "../src/channels/registry.js";
 import { ChannelType } from "../src/types/channel.js";
@@ -37,6 +39,62 @@ function createCurrentLibredeskPayload() {
     },
     timestamp: "2026-06-22T05:30:53Z"
   };
+}
+
+function createFeishuMessagePayload(overrides: Record<string, unknown> = {}) {
+  return {
+    schema: "2.0",
+    header: {
+      event_id: "event-001",
+      event_type: "im.message.receive_v1",
+      create_time: "1608725989000",
+      token: "verify-token",
+      app_id: "cli_test",
+      tenant_key: "tenant-key-1"
+    },
+    event: {
+      sender: {
+        sender_id: { open_id: "ou_user_1", user_id: "user_1", union_id: "on_user_1" },
+        sender_type: "user",
+        tenant_key: "tenant-key-1"
+      },
+      message: {
+        message_id: "om_msg_1",
+        chat_id: "oc_chat_1",
+        chat_type: "group",
+        message_type: "text",
+        content: JSON.stringify({ text: "@_user_1 你好" }),
+        mentions: [{ key: "@_user_1" }]
+      }
+    },
+    ...overrides
+  };
+}
+
+const wecomEncodingAesKey = Buffer.from("12345678901234567890123456789012").toString("base64").replace(/=$/, "");
+
+function encryptWecomMessage(message: string, corpId = "ww-test") {
+  const key = Buffer.from(`${wecomEncodingAesKey}=`, "base64");
+  const messageBuffer = Buffer.from(message);
+  const lengthBuffer = Buffer.alloc(4);
+  lengthBuffer.writeUInt32BE(messageBuffer.length, 0);
+  const plain = Buffer.concat([Buffer.alloc(16, 1), lengthBuffer, messageBuffer, Buffer.from(corpId)]);
+  const cipher = createCipheriv("aes-256-cbc", key, key.subarray(0, 16));
+  return Buffer.concat([cipher.update(plain), cipher.final()]).toString("base64");
+}
+
+function signWecomMessage(token: string, timestamp: string, nonce: string, encrypted: string) {
+  return createHash("sha1").update([token, timestamp, nonce, encrypted].sort().join("")).digest("hex");
+}
+
+function createWecomEncryptedRequest(message: string) {
+  const encrypted = encryptWecomMessage(message);
+  const timestamp = "1700000000";
+  const nonce = "nonce-1";
+  const signature = signWecomMessage("callback-token", timestamp, nonce, encrypted);
+  const body = `<xml><Encrypt><![CDATA[${encrypted}]]></Encrypt></xml>`;
+
+  return { encrypted, timestamp, nonce, signature, body };
 }
 
 describe("LibredeskAdapter", () => {
@@ -448,6 +506,302 @@ describe("LibredeskAdapter", () => {
       CUSTOMER_CHAT_TIMEOUT_MS: 10_000
     });
     expect(registry.get(ChannelType.Libredesk)).toBeUndefined();
+  });
+});
+
+describe("FeishuAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("normalize should produce NormalizedIncomingMessage for text user messages", async () => {
+    const adapter = new FeishuAdapter();
+    const result = await adapter.normalize("t1", createFeishuMessagePayload());
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      tenantId: "t1",
+      channel: ChannelType.Feishu,
+      userId: "ou_user_1",
+      sessionId: "oc_chat_1",
+      messageId: "om_msg_1",
+      text: "你好",
+      metadata: {
+        externalConversationId: "oc_chat_1",
+        feishuTenantKey: "tenant-key-1",
+        chatType: "group",
+        eventId: "event-001"
+      }
+    });
+  });
+
+  it("normalize should filter bot and non-text messages", async () => {
+    const adapter = new FeishuAdapter();
+    const botPayload = createFeishuMessagePayload({
+      event: {
+        ...createFeishuMessagePayload().event,
+        sender: { sender_id: { open_id: "ou_bot" }, sender_type: "bot", tenant_key: "tenant-key-1" }
+      }
+    });
+    const imagePayload = createFeishuMessagePayload({
+      event: {
+        ...createFeishuMessagePayload().event,
+        message: { ...createFeishuMessagePayload().event.message, message_type: "image" }
+      }
+    });
+
+    await expect(adapter.normalize("t1", botPayload)).resolves.toEqual([]);
+    await expect(adapter.normalize("t1", imagePayload)).resolves.toEqual([]);
+  });
+
+  it("verify should accept Feishu event by route tenant config", async () => {
+    const adapter = new FeishuAdapter([{
+      tenantId: "t1",
+      externalTenantId: undefined,
+      verificationToken: "verify-token",
+      appId: "cli_test",
+      appSecret: undefined,
+      apiBaseUrl: undefined,
+      receiveIdType: undefined
+    }]);
+
+    await expect(adapter.verify({ tenantId: "t1", body: createFeishuMessagePayload() })).resolves.toEqual({ tenantId: "t1" });
+  });
+
+  it("verify should reject invalid Feishu token", async () => {
+    const adapter = new FeishuAdapter([{
+      tenantId: "t1",
+      externalTenantId: undefined,
+      verificationToken: "verify-token",
+      appId: "cli_test",
+      appSecret: undefined,
+      apiBaseUrl: undefined,
+      receiveIdType: undefined
+    }]);
+    const payload = createFeishuMessagePayload({ header: { ...createFeishuMessagePayload().header, token: "wrong" } });
+
+    await expect(adapter.verify({ tenantId: "t1", body: payload })).resolves.toBeNull();
+  });
+
+  it("verify should support Feishu URL challenge", async () => {
+    const adapter = new FeishuAdapter([{
+      tenantId: "t1",
+      externalTenantId: undefined,
+      verificationToken: "verify-token",
+      appId: undefined,
+      appSecret: undefined,
+      apiBaseUrl: undefined,
+      receiveIdType: undefined
+    }]);
+
+    await expect(adapter.verify({
+      tenantId: "t1",
+      body: { type: "url_verification", token: "verify-token", challenge: "challenge-value" }
+    })).resolves.toEqual({ tenantId: "t1" });
+  });
+
+  it("verify should resolve DB channel config by Feishu tenant key", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.channels.push({
+      tenantId: "tenant-internal",
+      channel: ChannelType.Feishu,
+      externalTenantId: "tenant-key-1",
+      inboxId: null,
+      status: "active",
+      config: { verificationToken: "verify-token", appId: "cli_test" }
+    });
+    const adapter = new FeishuAdapter([], store);
+
+    await expect(adapter.verify({ body: createFeishuMessagePayload() })).resolves.toEqual({ tenantId: "tenant-internal" });
+  });
+
+  it("send should fetch token once and use Feishu text payload", async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+
+      if (String(url).includes("tenant_access_token")) {
+        return new Response(JSON.stringify({ code: 0, msg: "ok", tenant_access_token: "token-1", expire: 7200 }), { status: 200 });
+      }
+
+      return new Response(JSON.stringify({ code: 0, msg: "success", data: { message_id: "om_out" } }), { status: 200 });
+    });
+    const adapter = new FeishuAdapter([{
+      tenantId: "t1",
+      externalTenantId: undefined,
+      verificationToken: "verify-token",
+      appId: "cli_test",
+      appSecret: "app-secret",
+      apiBaseUrl: "https://open.feishu.cn",
+      receiveIdType: "chat_id"
+    }]);
+    const outbound = {
+      id: "out-1",
+      tenantId: "t1",
+      channel: ChannelType.Feishu,
+      externalConversationId: "oc_chat_1",
+      content: "你好",
+      createdAt: new Date().toISOString()
+    };
+
+    await adapter.send(outbound);
+    await adapter.send({ ...outbound, id: "out-2", content: "第二条" });
+
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.url).toBe("https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ app_id: "cli_test", app_secret: "app-secret" });
+    expect(calls[1]?.url).toBe("https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id");
+    expect(calls[1]?.init?.headers).toMatchObject({ authorization: "Bearer token-1" });
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({
+      receive_id: "oc_chat_1",
+      msg_type: "text",
+      content: JSON.stringify({ text: "你好" }),
+      uuid: "out-1"
+    });
+  });
+});
+
+describe("WecomKfAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function createAdapter() {
+    return new WecomKfAdapter([{
+      tenantId: "t1",
+      externalTenantId: undefined,
+      corpId: "ww-test",
+      corpSecret: "corp-secret",
+      callbackToken: "callback-token",
+      encodingAesKey: wecomEncodingAesKey,
+      openKfId: "wk-test",
+      apiBaseUrl: "https://qyapi.weixin.qq.com"
+    }]);
+  }
+
+  it("verify should accept WeCom KF URL challenge", async () => {
+    const adapter = createAdapter();
+    const encrypted = encryptWecomMessage("challenge-ok");
+    const signature = signWecomMessage("callback-token", "1700000000", "nonce-1", encrypted);
+
+    await expect(adapter.verify({
+      tenantId: "t1",
+      query: {
+        msg_signature: signature,
+        timestamp: "1700000000",
+        nonce: "nonce-1",
+        echostr: encrypted
+      }
+    })).resolves.toEqual({ tenantId: "t1", challenge: "challenge-ok" });
+  });
+
+  it("verify should reject invalid WeCom KF signature", async () => {
+    const adapter = createAdapter();
+    const encrypted = encryptWecomMessage("challenge-ok");
+
+    await expect(adapter.verify({
+      tenantId: "t1",
+      query: {
+        msg_signature: "bad-signature",
+        timestamp: "1700000000",
+        nonce: "nonce-1",
+        echostr: encrypted
+      }
+    })).resolves.toBeNull();
+  });
+
+  it("normalize should sync WeCom KF text messages", async () => {
+    const adapter = createAdapter();
+    const eventXml = [
+      "<xml>",
+      "<ToUserName><![CDATA[ww-test]]></ToUserName>",
+      "<MsgType><![CDATA[event]]></MsgType>",
+      "<Event><![CDATA[kf_msg_or_event]]></Event>",
+      "<Token><![CDATA[event-token]]></Token>",
+      "<OpenKfId><![CDATA[wk-test]]></OpenKfId>",
+      "</xml>"
+    ].join("");
+    const request = createWecomEncryptedRequest(eventXml);
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+
+      if (String(url).includes("gettoken")) {
+        return new Response(JSON.stringify({ errcode: 0, errmsg: "ok", access_token: "access-token", expires_in: 7200 }), { status: 200 });
+      }
+
+      return new Response(JSON.stringify({
+        errcode: 0,
+        errmsg: "ok",
+        next_cursor: "cursor-1",
+        msg_list: [{
+          msgid: "msg-1",
+          open_kfid: "wk-test",
+          external_userid: "external-user-1",
+          origin: 3,
+          msgtype: "text",
+          text: { content: "你好" }
+        }]
+      }), { status: 200 });
+    });
+
+    await expect(adapter.verify({
+      tenantId: "t1",
+      query: { msg_signature: request.signature, timestamp: request.timestamp, nonce: request.nonce },
+      body: request.body
+    })).resolves.toEqual({ tenantId: "t1" });
+    const result = await adapter.normalize("t1", request.body);
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      tenantId: "t1",
+      channel: ChannelType.WecomKf,
+      userId: "external-user-1",
+      sessionId: "wk-test:external-user-1",
+      messageId: "msg-1",
+      text: "你好",
+      metadata: {
+        externalConversationId: "wk-test:external-user-1",
+        openKfId: "wk-test",
+        externalUserId: "external-user-1"
+      }
+    });
+    expect(calls[1]?.url).toBe("https://qyapi.weixin.qq.com/cgi-bin/kf/sync_msg?access_token=access-token");
+    expect(JSON.parse(String(calls[1]?.init?.body))).toMatchObject({ token: "event-token", open_kfid: "wk-test" });
+  });
+
+  it("send should use WeCom KF send_msg text payload", async () => {
+    const adapter = createAdapter();
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+
+      if (String(url).includes("gettoken")) {
+        return new Response(JSON.stringify({ errcode: 0, errmsg: "ok", access_token: "access-token", expires_in: 7200 }), { status: 200 });
+      }
+
+      return new Response(JSON.stringify({ errcode: 0, errmsg: "ok", msgid: "out-1" }), { status: 200 });
+    });
+
+    await adapter.send({
+      id: "out-1",
+      tenantId: "t1",
+      channel: ChannelType.WecomKf,
+      externalConversationId: "wk-test:external-user-1",
+      content: "回复内容",
+      createdAt: new Date().toISOString()
+    });
+
+    expect(calls[1]?.url).toBe("https://qyapi.weixin.qq.com/cgi-bin/kf/send_msg?access_token=access-token");
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({
+      touser: "external-user-1",
+      open_kfid: "wk-test",
+      msgid: "out-1",
+      msgtype: "text",
+      text: { content: "回复内容" }
+    });
   });
 });
 

@@ -241,3 +241,9 @@
 | 2026-07-04 01:04 CST | 补齐 interrupt_flow replyHint | 已为 `interrupt_flow` 决策增加 `replyHint`，`DefaultAgentRuntime` 在真实中断场景传递 Intento `replyHint`，`RuntimeService.interruptFlow` 先正常中断并推进目标 Flow，再用 `replyHint` 覆盖目标 Flow 模板回复。 |
 | 2026-07-04 01:04 CST | 验证中断回复覆盖 | 新增 Agent 决策层和 Runtime 执行层回归测试，确认 `interrupt_flow.replyHint` 不丢失且目标 Flow 状态、flowStack 正常。`pnpm run build`、`pnpm vitest run test/agent-runtime.test.ts test/runtime-service.test.ts test/interrupt-resume.test.ts`、`pnpm run test:run`、`git diff --check` 均通过；全量 17 个测试文件、113 个用例通过。 |
 | 2026-07-06 11:14 CST | 梳理并调整 Libredesk 渠道设置界面 | 已确认后端配置分为入站 `webhookSecret` 验签和出站 `apiBaseUrl + apiKey + apiSecret` 发送凭证；前端 Channels 页面改为“给 Libredesk 的回调入口”和“本系统发送消息到 Libredesk”两段展示，并明确密钥不作为 URL 参数传输。 |
+| 2026-07-06 12:14 CST | 新增飞书渠道 MVP | 已新增 `feishu` 渠道类型、`FeishuAdapter`、飞书 URL challenge 响应、tenant_access_token 缓存、文本消息收发、后台 Channels 保存契约和飞书配置表单；当前支持自建应用机器人未加密事件与文本消息，暂不支持事件加密、卡片、图片和文件。 |
+| 2026-07-06 12:14 CST | 验证飞书渠道 MVP | `pnpm run build`、`pnpm --filter convo-admin typecheck`、`pnpm vitest run test/channel-adapter.test.ts test/channel-webhook.test.ts test/channel-admin.test.ts`、`pnpm run test:run`、`pnpm --filter convo-admin build`、`git diff --check` 均通过；全量测试 17 个文件、121 个用例通过。 |
+| 2026-07-06 13:31 CST | 新增企业微信客服渠道 MVP | 已新增 `WecomKfAdapter`，支持企业微信客服 GET URL 校验、XML raw body、SHA1 签名校验、AES-CBC 解密、`kf/sync_msg` 拉取文本消息、`kf/send_msg` 文本回复、access_token 缓存、后台 Channels 保存契约和企业微信客服配置表单。 |
+| 2026-07-06 13:31 CST | 验证企业微信客服渠道 MVP | `pnpm run build`、`pnpm run test:run`、`pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build` 均通过；全量测试 17 个文件、126 个用例通过。 |
+| 2026-07-06 13:36 CST | 调整 Channels 页面为可选渠道配置 | 已将左侧“渠道能力”从静态展示改为可点击选择；右侧按当前选中渠道只显示一个配置表单，默认选择第一个可配置渠道，禁用渠道不可点击。 |
+| 2026-07-06 13:36 CST | 验证 Channels 渠道选择交互 | `pnpm --filter convo-admin typecheck` 与 `pnpm --filter convo-admin build` 均通过。 |
