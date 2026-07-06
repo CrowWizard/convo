@@ -1,7 +1,7 @@
 import { FlowRegistry } from "../flow/flow-registry.js";
 import type { FlowDefinition } from "../flow/flow-types.js";
 import type { RuntimeContext } from "../runtime/runtime-context.js";
-import type { IntentRecognitionAdapter } from "../intent/intent-recognition-adapter.js";
+import type { IntentRecognitionAdapter, IntentRecognitionCandidate } from "../intent/intent-recognition-adapter.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import {
   StaticTenantRuntimeConfigResolver,
@@ -64,15 +64,24 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const flow = config.flows.getByIntent(intent.intent);
 
       if (flow !== undefined) {
-        const decision: AgentDecision = {
+        const decision: Extract<AgentDecision, { type: "start_flow" }> = {
           type: "start_flow",
           flowName: flow.name,
           intent: intent.intent,
           confidence: intent.confidence
         };
+        const secondaryIntents = this.secondaryIntents(intent.candidates, intent.intent, config.flows);
+
+        if (secondaryIntents !== undefined) {
+          decision.secondaryIntents = secondaryIntents;
+        }
 
         if (intent.data !== undefined && Object.keys(intent.data).length > 0) {
           decision.initialSlots = intent.data;
+        }
+
+        if (intent.replyHint !== undefined) {
+          decision.replyHint = intent.replyHint;
         }
 
         return this.plan(decision);
@@ -116,13 +125,17 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const newSlotsFromThisRound = { ...extracted, ...llmSlots };
 
     if (intent !== undefined && intent.intent !== flow.intent && !this.shouldKeepActiveFlow(newSlotsFromThisRound)) {
+      if (intent.replyHint !== undefined && state.slot !== undefined) {
+        return this.plan({ type: "reply", reply: intent.replyHint });
+      }
+
       const nextFlow = config.flows.getByIntent(intent.intent);
 
       if (nextFlow !== undefined) {
         const targetMissingSlots = this.getMissingSlots(nextFlow, {});
         const targetFlowSlots = await this.extractValidSlots(context.message.message, targetMissingSlots);
 
-        return this.plan({
+        const decision: Extract<AgentDecision, { type: "interrupt_flow" }> = {
           type: "interrupt_flow",
           fromFlowName: flow.name,
           toFlowName: nextFlow.name,
@@ -130,7 +143,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
           confidence: intent.confidence,
           currentFlowSlots: newSlotsFromThisRound,
           targetFlowSlots: { ...targetFlowSlots, ...(intent.data ?? {}) }
-        });
+        };
+
+        if (intent.replyHint !== undefined) {
+          decision.replyHint = intent.replyHint;
+        }
+
+        return this.plan(decision);
       }
     }
 
@@ -185,6 +204,18 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
   private shouldKeepActiveFlow(newSlots: Record<string, unknown>): boolean {
     return Object.keys(newSlots).length > 0;
+  }
+
+  private secondaryIntents(
+    candidates: IntentRecognitionCandidate[] | undefined,
+    primaryIntent: string,
+    flows: FlowRegistry
+  ): string[] | undefined {
+    const result = (candidates ?? [])
+      .filter((candidate) => candidate.intent !== primaryIntent && flows.getByIntent(candidate.intent) !== undefined)
+      .map((candidate) => candidate.intent);
+
+    return result.length === 0 ? undefined : result;
   }
 
   private async extractValidSlots(

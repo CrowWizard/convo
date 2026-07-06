@@ -47,7 +47,12 @@ describe("DefaultAgentRuntime", () => {
     const session = createSessionState(incoming);
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
 
-    session.activeFlow = { flowName: "return_product", currentState: "collect_order", slots: {}, completed: false };
+    session.activeFlow = {
+      flowName: "return_product",
+      currentState: "create_return",
+      slots: { orderId: "AB-12345", email: "user@example.com" },
+      completed: false
+    };
 
     await expect(agent.decide(context)).resolves.toEqual({
       decisions: [
@@ -59,6 +64,39 @@ describe("DefaultAgentRuntime", () => {
           confidence: 0.9,
           currentFlowSlots: {},
           targetFlowSlots: {}
+        }
+      ]
+    });
+  });
+
+  it("carries reply hint into interrupt_flow decisions", async () => {
+    const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
+    const intents: IntentRecognitionAdapter = {
+      recognize: async () => ({ intent: "query_shipping", confidence: 1, replyHint: "我先帮您查物流，发下订单号哈。" })
+    };
+    const agent = new DefaultAgentRuntime(flows, intents, new SlotManager());
+    const incoming = message("我想查询物流");
+    const session = createSessionState(incoming);
+    const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
+
+    session.activeFlow = {
+      flowName: "return_product",
+      currentState: "create_return",
+      slots: { orderId: "AB-12345", email: "user@example.com" },
+      completed: false
+    };
+
+    await expect(agent.decide(context)).resolves.toEqual({
+      decisions: [
+        {
+          type: "interrupt_flow",
+          fromFlowName: "return_product",
+          toFlowName: "query_shipping",
+          intent: "query_shipping",
+          confidence: 1,
+          currentFlowSlots: {},
+          targetFlowSlots: {},
+          replyHint: "我先帮您查物流，发下订单号哈。"
         }
       ]
     });

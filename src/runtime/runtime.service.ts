@@ -222,7 +222,31 @@ export class RuntimeService {
       await this.updateSlots(flow.name, extractedSlots, context);
     }
 
-    return this.runActiveFlow(flow, context);
+    const flowReply = await this.runActiveFlow(flow, context);
+    const reply = decision.replyHint === undefined ? flowReply : this.renderReply(decision.replyHint, context);
+    return this.applySecondaryIntentReply(reply, decision, context);
+  }
+
+  private applySecondaryIntentReply(
+    reply: string,
+    decision: Extract<AgentDecision, { type: "start_flow" }>,
+    context: RuntimeContext
+  ): string {
+    const secondaryIntents = decision.secondaryIntents ?? [];
+
+    if (decision.intent !== "service_price_inquiry") return reply;
+    if (!secondaryIntents.some((intent) => intent === "service_inquiry" || intent === "service_request")) return reply;
+    if (/可以.{0,8}上门|上门.{0,8}可以/.test(reply)) return reply;
+    if (/上门/.test(reply) && /(面积|收费|费用|价格|报价)/.test(reply)) return reply;
+
+    const serviceNeed = this.stringSlot(context, "service_need");
+    const subject = serviceNeed === undefined ? "" : `您这个是${serviceNeed}，`;
+    return `可以上门处理。${subject}收费要结合面积、所在区域和现场情况。${reply}`;
+  }
+
+  private stringSlot(context: RuntimeContext, slotName: string): string | undefined {
+    const value = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
+    return typeof value === "string" && value.length > 0 ? value : undefined;
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {
@@ -282,7 +306,8 @@ export class RuntimeService {
       await this.updateSlots(nextFlow.name, decision.targetFlowSlots, context);
     }
 
-    return this.runActiveFlow(nextFlow, context);
+    const flowReply = await this.runActiveFlow(nextFlow, context);
+    return decision.replyHint === undefined ? flowReply : this.renderReply(decision.replyHint, context);
   }
 
   private async continueFlow(flowName: string, context: RuntimeContext): Promise<string> {

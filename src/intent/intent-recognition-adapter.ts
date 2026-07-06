@@ -1,10 +1,14 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 
-export type IntentRecognitionResult = {
+export type IntentRecognitionCandidate = {
   intent: string;
   confidence: number;
   data?: Record<string, unknown>;
   replyHint?: string;
+};
+
+export type IntentRecognitionResult = IntentRecognitionCandidate & {
+  candidates?: IntentRecognitionCandidate[];
 };
 
 export interface IntentRecognitionAdapter {

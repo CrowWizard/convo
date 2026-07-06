@@ -1,4 +1,8 @@
-import type { IntentRecognitionAdapter, IntentRecognitionResult } from "./intent-recognition-adapter.js";
+import type {
+  IntentRecognitionAdapter,
+  IntentRecognitionCandidate,
+  IntentRecognitionResult
+} from "./intent-recognition-adapter.js";
 import type { IntentDefinition } from "./intento-types.js";
 
 type RuleIntentDefinition = Pick<IntentDefinition, "intentCode" | "name" | "description" | "keywords" | "examples">;
@@ -30,24 +34,21 @@ export class RuleBasedIntentRecognitionAdapter implements IntentRecognitionAdapt
 
   private recognizeFromDefinitions(text: string): IntentRecognitionResult | undefined {
     const normalizedText = normalizeText(text);
-    let best: { intent: RuleIntentDefinition; score: number } | undefined;
+    const candidates: IntentRecognitionCandidate[] = [];
 
     for (const intent of this.intents) {
       const score = scoreIntent(normalizedText, intent);
       if (score <= 0) continue;
-      if (best === undefined || score > best.score) best = { intent, score };
+      candidates.push({ intent: intent.intentCode, confidence: Math.min(0.95, score) });
     }
 
+    const allowedCandidates = candidates
+      .filter((candidate) => this.allowedIntents === undefined || this.allowedIntents.has(candidate.intent))
+      .sort((left, right) => right.confidence - left.confidence);
+
+    const best = allowedCandidates[0];
     if (best === undefined) return undefined;
-    return this.allow({ intent: best.intent.intentCode, confidence: Math.min(0.95, best.score) });
-  }
-
-  private allow(result: IntentRecognitionResult): IntentRecognitionResult | undefined {
-    if (this.allowedIntents === undefined || this.allowedIntents.has(result.intent)) {
-      return result;
-    }
-
-    return undefined;
+    return { ...best, candidates: allowedCandidates };
   }
 }
 
@@ -59,12 +60,32 @@ function scoreIntent(normalizedText: string, intent: RuleIntentDefinition): numb
   for (const keyword of keywords) {
     if (normalizedText === keyword) return 0.95;
     if (normalizedText.includes(keyword) || keyword.includes(normalizedText)) return keyword.length >= 2 ? 0.9 : 0;
+    if (longestCommonSubstringLength(normalizedText, keyword) >= 4) return 0.75;
   }
 
   const descriptionWords = tokenize(intent.description);
   const inputWords = tokenize(normalizedText);
   const overlap = inputWords.filter((word) => descriptionWords.includes(word)).length;
   return overlap >= 2 ? 0.65 : 0;
+}
+
+function longestCommonSubstringLength(left: string, right: string): number {
+  const previous = new Array(right.length + 1).fill(0) as number[];
+  const current = new Array(right.length + 1).fill(0) as number[];
+  let best = 0;
+
+  for (let i = 1; i <= left.length; i += 1) {
+    for (let j = 1; j <= right.length; j += 1) {
+      const length = left.charAt(i - 1) === right.charAt(j - 1) ? (previous[j - 1] ?? 0) + 1 : 0;
+      current[j] = length;
+      if (length > best) best = length;
+    }
+
+    previous.splice(0, previous.length, ...current);
+    current.fill(0);
+  }
+
+  return best;
 }
 
 function tokenize(text: string): string[] {

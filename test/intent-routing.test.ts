@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
+import { IntentoAdapter } from "../src/intent/intento-adapter.js";
 import { createTestRuntime, message } from "./helpers.js";
 
 describe("intent routing", () => {
@@ -30,6 +31,64 @@ describe("intent routing", () => {
     await expect(adapter.recognize("你们这边有质保么")).resolves.toMatchObject({ intent: "service_guarantee_inquiry" });
     await expect(adapter.recognize("能便宜一点么")).resolves.toMatchObject({ intent: "service_discount_inquiry" });
     await expect(adapter.recognize("200平米除蟑螂多少钱")).resolves.toMatchObject({ intent: "service_price_inquiry" });
+  });
+
+  it("returns secondary candidates for compound service questions", async () => {
+    const adapter = new RuleBasedIntentRecognitionAdapter([
+      intentDefinition("service_price_inquiry", ["收费", "多少钱", "怎么收费"]),
+      intentDefinition("service_inquiry", ["可以上门服务", "家里有蟑螂怎么办"])
+    ]);
+
+    const result = await adapter.recognize("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？");
+
+    expect(result).toMatchObject({ intent: "service_price_inquiry" });
+    expect(result?.candidates?.map((candidate) => candidate.intent)).toEqual([
+      "service_price_inquiry",
+      "service_inquiry"
+    ]);
+  });
+
+  it("promotes specific rule candidate when Intento returns broad service inquiry", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            code: "intent-recognized",
+            output: {
+              intent_code: "service_inquiry",
+              data: {},
+              reply_hint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+            }
+          })
+        }
+      }]
+    }), { status: 200 }) as typeof originalFetch extends (...args: unknown[]) => infer R ? R : never;
+
+    try {
+      const adapter = new IntentoAdapter({
+        projectDescription: "除虫上门服务",
+        intents: [
+          intentDefinition("service_inquiry", ["可以上门服务", "家里有蟑螂怎么办"]),
+          intentDefinition("service_price_inquiry", ["收费", "多少钱", "怎么收费"])
+        ],
+        model: "test-model",
+        apiKey: "test-key"
+      });
+
+      const result = await adapter.recognize("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？");
+
+      expect(result).toMatchObject({
+        intent: "service_price_inquiry",
+        replyHint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+      });
+      expect(result?.candidates?.map((candidate) => candidate.intent)).toEqual([
+        "service_price_inquiry",
+        "service_inquiry"
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("falls back to sales chat for unknown intents", async () => {

@@ -3,7 +3,15 @@ import type { RuntimeContext } from "../runtime/runtime-context.js";
 export type AgentDecision =
   | { type: "update_slots"; flowName: string; slots: Record<string, unknown> }
   | { type: "call_knowledge"; query: string; fallbackReply: string }
-  | { type: "start_flow"; flowName: string; intent: string; confidence: number; initialSlots?: Record<string, unknown> }
+  | {
+      type: "start_flow";
+      flowName: string;
+      intent: string;
+      confidence: number;
+      initialSlots?: Record<string, unknown>;
+      replyHint?: string;
+      secondaryIntents?: string[];
+    }
   | {
       type: "interrupt_flow";
       fromFlowName: string;
@@ -12,6 +20,7 @@ export type AgentDecision =
       confidence: number;
       currentFlowSlots: Record<string, unknown>;
       targetFlowSlots: Record<string, unknown>;
+      replyHint?: string;
     }
   | { type: "continue_flow"; flowName: string }
   | { type: "clear_active_flow"; reason: string }

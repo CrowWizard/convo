@@ -17,6 +17,8 @@ import { ToolRegistry } from "../src/tools/tool-registry.js";
 import { RuntimeService } from "../src/runtime/runtime.service.js";
 import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-runtime-config.js";
 import type { AgentRuntime } from "../src/agent/agent-runtime.js";
+import type { IntentRecognitionAdapter } from "../src/intent/intent-recognition-adapter.js";
+import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
 
 describe("RuntimeService", () => {
   it("recognizes intent and prompts for missing slot", async () => {
@@ -234,6 +236,77 @@ describe("RuntimeService", () => {
       expected_visit_time: "明天早上 10点",
       contact_info: "13000000001"
     });
+  });
+
+  it("answers secondary visit intent while starting price flow", async () => {
+    const { runtime, sessions } = createCompoundServiceRuntime();
+
+    const reply = await runtime.handleMessage(message("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？", {
+      tenantId: "tenant-compound"
+    }));
+
+    expect(reply.reply).toContain("可以上门处理");
+    expect(reply.reply).toContain("灭蟑螂");
+    expect(reply.reply).toContain("大概面积是多少平方米");
+
+    const session = await sessions.loadSession("tenant-compound", "session-1");
+    expect(session?.activeFlow?.flowName).toBe("service_price_inquiry");
+    expect(session?.slots).toMatchObject({
+      service_need: "灭蟑螂",
+      place_type: "住宅"
+    });
+  });
+
+  it("uses reply hint while preserving promoted price flow state", async () => {
+    const { runtime, sessions } = createCompoundServiceRuntime({
+      replyHint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+    });
+
+    const reply = await runtime.handleMessage(message("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？", {
+      tenantId: "tenant-compound"
+    }));
+
+    expect(reply.reply).toBe("亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？");
+
+    const session = await sessions.loadSession("tenant-compound", "session-1");
+    expect(session?.activeFlow?.flowName).toBe("service_price_inquiry");
+  });
+
+  it("keeps active price flow when visit area question has reply hint", async () => {
+    const { runtime, sessions } = createCompoundServiceRuntime({
+      replyHints: {
+        "我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？":
+          "亲，我们可以上门灭蟑螂的。收费是根据您家的面积来算的，您方便告诉我大概多大面积吗？",
+        "昆山可以上门么": "亲，昆山的话我需要帮您确认一下服务范围，方便说一下具体在昆山哪个位置吗？"
+      }
+    });
+
+    await runtime.handleMessage(message("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？", {
+      tenantId: "tenant-compound"
+    }));
+
+    await runtime.handleMessage(message("70平米", { tenantId: "tenant-compound" }));
+    const reply = await runtime.handleMessage(message("昆山可以上门么", { tenantId: "tenant-compound" }));
+
+    expect(reply.reply).toBe("亲，昆山的话我需要帮您确认一下服务范围，方便说一下具体在昆山哪个位置吗？");
+
+    const session = await sessions.loadSession("tenant-compound", "session-1");
+    expect(session?.activeFlow?.flowName).toBe("service_price_inquiry");
+    expect(session?.activeFlow?.currentState).toBe("ask_address");
+    expect(session?.slots.service_need).toBe("灭蟑螂");
+  });
+
+  it("uses reply hint after interrupt while keeping target flow state", async () => {
+    const { runtime, sessions } = createInterruptReplyHintRuntime();
+
+    const reply = await runtime.handleMessage(message("我想查询物流", { tenantId: "tenant-interrupt" }));
+
+    expect(reply.reply).toBe("我先帮您查物流，发下订单号哈。");
+
+    const session = await sessions.loadSession("tenant-interrupt", "session-1");
+    expect(session?.activeFlow?.flowName).toBe("query_shipping");
+    expect(session?.activeFlow?.currentState).toBe("collect_order");
+    expect(session?.flowStack).toEqual([{ flowName: "return_product", currentState: "collect_order", slots: {} }]);
   });
 });
 
@@ -456,3 +529,139 @@ function createServiceRuntime(): { runtime: RuntimeService; sessions: InMemorySe
     sessions
   };
 }
+
+function createCompoundServiceRuntime(options: {
+  replyHint?: string;
+  replyHints?: Record<string, string>;
+} = {}): { runtime: RuntimeService; sessions: InMemorySessionStore } {
+  const flows = new FlowRegistry([compoundServicePriceFlow, compoundServiceInquiryFlow]);
+  const intents = new RuleBasedIntentRecognitionAdapter([
+    testIntentDefinition("service_price_inquiry", ["收费", "多少钱", "怎么收费"]),
+    testIntentDefinition("service_inquiry", ["可以上门服务", "家里有蟑螂怎么办"])
+  ]);
+  const slots = new SlotManager();
+  const sessions = new InMemorySessionStore();
+  const replyHints = options.replyHints ?? {};
+  const fallbackReplyHint = options.replyHint;
+  const hintIntents: IntentRecognitionAdapter | undefined = fallbackReplyHint === undefined && Object.keys(replyHints).length === 0
+    ? undefined
+    : {
+    recognize: async (text) => {
+      const result = await intents.recognize(text);
+      const replyHint = replyHints[text] ?? fallbackReplyHint;
+      return result === undefined || replyHint === undefined ? result : { ...result, replyHint };
+    }
+  };
+  const agent = new DefaultAgentRuntime(flows, hintIntents ?? intents, slots);
+
+  return {
+    runtime: new RuntimeService({
+      sessions,
+      users: new InMemoryUserStore(),
+      events: new InMemoryConversationEventStore(),
+      flowResults: new InMemoryFlowResultStore(),
+      flows,
+      fsm: new FsmEngine(),
+      stack: new FlowStackManager(),
+      slots,
+      knowledge: new InMemoryKnowledgeProvider(),
+      tools: new ToolExecutor(new ToolRegistry()),
+      agent
+    }),
+    sessions
+  };
+}
+
+const compoundServicePriceFlow: FlowDefinition = {
+  name: "service_price_inquiry",
+  intent: "service_price_inquiry",
+  initial_state: "ask_area",
+  states: {
+    ask_area: {
+      slot: "area_size",
+      next: "ask_address",
+      prompt: "大概面积是多少平方米？我先按统一价格标准帮您估算。",
+      terminal: false
+    },
+    ask_address: {
+      slot: "service_address",
+      prompt: "请发一下服务地址或所在城市区域。",
+      terminal: false
+    }
+  }
+};
+
+const compoundServiceInquiryFlow: FlowDefinition = {
+  name: "service_inquiry",
+  intent: "service_inquiry",
+  initial_state: "answer",
+  states: {
+    answer: {
+      prompt: "可以上门处理，请发一下地址和面积。",
+      terminal: true
+    }
+  }
+};
+
+function createInterruptReplyHintRuntime(): { runtime: RuntimeService; sessions: InMemorySessionStore } {
+  const flows = new FlowRegistry([returnProductFlowV1, queryShippingFlow]);
+  const sessions = new InMemorySessionStore();
+  const agent: AgentRuntime = {
+    decide: async () => ({
+      decisions: [{
+        type: "interrupt_flow",
+        fromFlowName: "return_product",
+        toFlowName: "query_shipping",
+        intent: "query_shipping",
+        confidence: 1,
+        currentFlowSlots: {},
+        targetFlowSlots: {},
+        replyHint: "我先帮您查物流，发下订单号哈。"
+      }]
+    })
+  };
+
+  sessions.saveSession({
+    id: "session-1",
+    tenantId: "tenant-interrupt",
+    userId: "user-1",
+    channel: "test",
+    activeFlow: { flowName: "return_product", currentState: "collect_order", slots: {}, completed: false },
+    flowStates: {
+      return_product: { flowName: "return_product", currentState: "collect_order", slots: {}, completed: false }
+    },
+    flowStack: [],
+    slots: {},
+    metadata: {}
+  });
+
+  return {
+    runtime: new RuntimeService({
+      sessions,
+      users: new InMemoryUserStore(),
+      events: new InMemoryConversationEventStore(),
+      flowResults: new InMemoryFlowResultStore(),
+      flows,
+      fsm: new FsmEngine(),
+      stack: new FlowStackManager(),
+      slots: new SlotManager(),
+      knowledge: new InMemoryKnowledgeProvider(),
+      tools: new ToolExecutor(new ToolRegistry()),
+      agent
+    }),
+    sessions
+  };
+}
+
+const queryShippingFlow: FlowDefinition = {
+  name: "query_shipping",
+  intent: "query_shipping",
+  initial_state: "collect_order",
+  states: {
+    collect_order: {
+      slot: "orderId",
+      prompt: "请提供需要查询物流的订单号。",
+      terminal: false
+    }
+  }
+};
