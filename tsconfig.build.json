@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*.ts", "etc/admin-seed.ts"],
+  "exclude": ["dist", "node_modules", ".kilo", "test"]
+}

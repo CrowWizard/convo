@@ -2,6 +2,7 @@
   "name": "conversational-workflow-engine",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@11.0.9",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
@@ -9,6 +10,7 @@
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "tsc -p tsconfig.json",
+    "build:server": "tsc -p tsconfig.build.json",
     "extension:item-snapshot:build": "node scripts/build-item-snapshot.mjs",
     "start": "node dist/src/server.js",
     "test": "vitest",

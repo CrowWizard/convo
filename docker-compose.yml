@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-convo}
+      POSTGRES_USER: ${POSTGRES_USER:-convo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-convo-local-password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      target: api-runtime
+    image: convo-api:local
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-convo}:${POSTGRES_PASSWORD:-convo-local-password}@postgres:5432/${POSTGRES_DB:-convo}
+      REDIS_URL: redis://redis:6379
+      PRODUCT_CATALOG_DRIVER: ${PRODUCT_CATALOG_DRIVER:-postgres}
+      FLOW_DIRECTORY: ${FLOW_DIRECTORY:-flows}
+      INTENTO_MODEL: ${INTENTO_MODEL:-}
+      INTENTO_BASE_URL: ${INTENTO_BASE_URL:-}
+      INTENTO_API_KEY: ${INTENTO_API_KEY:-}
+      CUSTOMER_CHAT_MODEL: ${CUSTOMER_CHAT_MODEL:-}
+      CUSTOMER_CHAT_BASE_URL: ${CUSTOMER_CHAT_BASE_URL:-}
+      CUSTOMER_CHAT_API_KEY: ${CUSTOMER_CHAT_API_KEY:-}
+      CUSTOMER_CHAT_AGENT_NAME: ${CUSTOMER_CHAT_AGENT_NAME:-客服 010}
+      CUSTOMER_CHAT_TIMEOUT_MS: ${CUSTOMER_CHAT_TIMEOUT_MS:-10000}
+      ITEM_SCRAPE_USER_DATA_DIR: ${ITEM_SCRAPE_USER_DATA_DIR:-}
+      ITEM_SCRAPE_HEADLESS: ${ITEM_SCRAPE_HEADLESS:-true}
+      ITEM_SCRAPE_TIMEOUT_MS: ${ITEM_SCRAPE_TIMEOUT_MS:-30000}
+      ITEM_CLEANER_MODEL: ${ITEM_CLEANER_MODEL:-}
+      ITEM_CLEANER_BASE_URL: ${ITEM_CLEANER_BASE_URL:-}
+      ITEM_CLEANER_API_KEY: ${ITEM_CLEANER_API_KEY:-}
+      ITEM_CLEANER_TIMEOUT_MS: ${ITEM_CLEANER_TIMEOUT_MS:-15000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  admin:
+    build:
+      context: .
+      target: admin-static
+    image: convo-admin:local
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+  db-init:
+    profiles: ["init"]
+    build:
+      context: .
+      target: init-runtime
+    image: convo-init:local
+    command: ["node", "dist/src/db/create-tables.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-convo}:${POSTGRES_PASSWORD:-convo-local-password}@postgres:5432/${POSTGRES_DB:-convo}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  admin-seed:
+    profiles: ["seed"]
+    build:
+      context: .
+      target: init-runtime
+    image: convo-init:local
+    command: ["node", "dist/etc/admin-seed.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-convo}:${POSTGRES_PASSWORD:-convo-local-password}@postgres:5432/${POSTGRES_DB:-convo}
+      REDIS_URL: redis://redis:6379
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:

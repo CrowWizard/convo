@@ -269,3 +269,11 @@
 | 2026-07-07 13:41 CST | 验证渠道密钥复制兼容性 | `pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
 | 2026-07-07 13:45 CST | 增加已保存渠道密钥二次验证复制 | 新增 `POST /api/admin/channels/:channel/secret`，当前管理员会话有效且原始密码校验通过后才返回指定 secret；前端在复制脱敏 Webhook Secret 时弹出密码框，校验通过后直接复制原始值，不在页面明文展示。 |
 | 2026-07-07 13:46 CST | 验证已保存渠道密钥二次验证复制 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、`pnpm vitest run test/channel-admin.test.ts`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
+| 2026-07-07 21:00 CST | 修复测试页 session id 生成兼容性 | `TenantTestPage` 不再硬依赖 `crypto.randomUUID()`，当前浏览器不支持时降级为 `crypto.getRandomValues()` 生成 UUID，再不支持时使用时间戳和随机字符串，避免非安全上下文或旧浏览器下页面初始化崩溃。 |
+| 2026-07-07 21:01 CST | 验证测试页 session id 兼容性修复 | `pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
+| 2026-07-07 23:13 CST | 放宽 OmniPulse 入站消息解析 | 根据 webhook 日志确认验签成功但 `accepted: 0`，说明标准化 schema 未匹配实际投递；已支持 `message_id/session_id` 数字或字符串、文本字段 `text/content/body`、`sender_id` 缺失用 `chat_id` 兜底，并增加 normalize 跳过原因日志。 |
+| 2026-07-07 23:14 CST | 验证 OmniPulse 入站解析修复 | `pnpm run build`、`pnpm vitest run test/channel-adapter.test.ts`、`git diff --check` 均通过。 |
+| 2026-07-07 14:43 CST | 新增 Docker 打包基础配置 | 已新增 `.dockerignore`、多阶段 `Dockerfile`、`docker-compose.yml`、`docker/nginx/admin.conf` 和 `tsconfig.build.json`；采用 API、Admin Nginx、PostgreSQL、Redis 分服务编排，不改业务运行逻辑。 |
+| 2026-07-07 15:29 CST | 验证 Docker 打包配置 | `pnpm run build:server`、`pnpm --filter convo-admin build`、`docker build --target api-runtime/admin-static/init-runtime`、API 镜像文件冒烟、Nginx 配置检查、`pnpm run test:run`、`git diff --check` 均通过；当前环境缺少 `docker compose`/`podman-compose` 插件，未能执行 Compose 启动验证。 |
+| 2026-07-07 16:55 CST | 迁移 Podman 容器存储目录 | 已确认当前 `docker` 为 Podman 兼容层，将 `graphroot` 从 `/var/lib/containers/storage` 迁移到 `/home/containers/storage`；已备份 `/etc/containers/storage.conf` 和新目录 `db.sql`，镜像列表与容器运行冒烟验证通过，旧目录暂未删除。 |
+| 2026-07-07 17:22 CST | 删除旧 Podman 存储目录 | 已卸载 `/var/lib/containers/storage` 下残留 overlay 挂载点并删除旧目录；`podman info`、`podman images`、`podman run --rm localhost/convo-admin:local nginx -t` 均通过，根分区可用空间恢复到约 20G。 |

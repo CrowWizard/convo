@@ -26,19 +26,21 @@ type WebhookDebugLogger = {
 };
 
 const omnipulseIncomingSchema = z.object({
-  event: z.literal("message.incoming"),
+  event: z.string().min(1),
   timestamp: z.string().optional(),
   payload: z.object({
-    message_id: z.string().min(1),
-    session_id: z.string().min(1),
+    message_id: z.union([z.string(), z.number()]),
+    session_id: z.union([z.string(), z.number()]),
     chat_id: z.string().min(1),
     direction: z.string().optional(),
     type: z.string().optional(),
     subtype: z.string().optional(),
-    text: z.string().min(1),
-    sender_id: z.string().min(1),
-    sent_at: z.string().optional()
-  })
+    text: z.string().nullable().optional(),
+    content: z.string().nullable().optional(),
+    body: z.string().nullable().optional(),
+    sender_id: z.string().nullable().optional(),
+    sent_at: z.string().nullable().optional()
+  }).passthrough()
 });
 
 export class OmnipulseAdapter implements ChannelAdapter {
@@ -96,22 +98,51 @@ export class OmnipulseAdapter implements ChannelAdapter {
     const parsed = omnipulseIncomingSchema.safeParse(payload);
 
     if (!parsed.success) {
+      console.warn("[OmnipulseAdapter] normalize skipped: invalid payload shape", {
+        tenantId,
+        errors: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }))
+      });
       return [];
     }
+
+    if (parsed.data.event !== "message.incoming") {
+      console.warn("[OmnipulseAdapter] normalize skipped: unsupported event", {
+        tenantId,
+        event: parsed.data.event
+      });
+      return [];
+    }
+
+    const text = firstNonEmptyString(parsed.data.payload.text, parsed.data.payload.content, parsed.data.payload.body);
+
+    if (text === undefined) {
+      console.warn("[OmnipulseAdapter] normalize skipped: text missing", {
+        tenantId,
+        messageId: String(parsed.data.payload.message_id),
+        sessionId: String(parsed.data.payload.session_id),
+        chatId: parsed.data.payload.chat_id,
+        payloadKeys: Object.keys(parsed.data.payload)
+      });
+      return [];
+    }
+
+    const sessionId = String(parsed.data.payload.session_id);
+    const messageId = String(parsed.data.payload.message_id);
+    const senderId = firstNonEmptyString(parsed.data.payload.sender_id) ?? parsed.data.payload.chat_id;
 
     return [{
       tenantId,
       channel: ChannelType.Omnipulse,
-      userId: parsed.data.payload.sender_id,
-      sessionId: `${parsed.data.payload.session_id}:${parsed.data.payload.chat_id}`,
-      messageId: parsed.data.payload.message_id,
-      text: parsed.data.payload.text,
+      userId: senderId,
+      sessionId: `${sessionId}:${parsed.data.payload.chat_id}`,
+      messageId,
+      text,
       raw: payload,
       metadata: {
-        externalConversationId: `${parsed.data.payload.session_id}:${parsed.data.payload.chat_id}`,
-        omnipulseSessionId: parsed.data.payload.session_id,
+        externalConversationId: `${sessionId}:${parsed.data.payload.chat_id}`,
+        omnipulseSessionId: sessionId,
         chatId: parsed.data.payload.chat_id,
-        senderId: parsed.data.payload.sender_id,
+        senderId,
         sentAt: parsed.data.payload.sent_at
       }
     }];
@@ -264,4 +295,14 @@ function optionalString(value: unknown): string | undefined {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function firstNonEmptyString(...values: Array<string | null | undefined>): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value;
+    }
+  }
+
+  return undefined;
 }
