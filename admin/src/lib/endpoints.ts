@@ -19,7 +19,8 @@ import {
   productImportPreviewUpdateInputSchema,
   productImportSnapshotSessionSchema, productInputSchema, productSchema, productUpdateInputSchema,
   productManualTemplateInputSchema, productManualTemplateSchema,
-  channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema, feishuWsStatusSchema,
+  channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema, channelSecretRevealInputSchema,
+  channelSecretRevealResultSchema, feishuWsStatusSchema,
   feishuWsVerifyInputSchema, feishuWsVerifyResultSchema, feishuSendTestInputSchema, feishuSendTestResultSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
@@ -32,7 +33,7 @@ import {
   type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductManualTemplateInput,
   type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
-  type ChannelConfig, type ChannelSaveInput, type FeishuWsStatus,
+  type ChannelConfig, type ChannelSaveInput, type ChannelSecretRevealInput, type FeishuWsStatus,
   type FeishuWsVerifyInput, type FeishuWsVerifyResult, type FeishuSendTestInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
   type AdminAccountUpdateInput
@@ -231,6 +232,12 @@ export const adminEndpoints = {
     api.post(withTenant("/channels/feishu/ws/disconnect", tenantId), feishuWsStatusSchema),
   sendFeishuTestMessage: (input: FeishuSendTestInput, tenantId?: string) =>
     api.post(withTenant("/channels/feishu/send-test", tenantId), feishuSendTestResultSchema, feishuSendTestInputSchema.parse(input)),
+  revealChannelSecret: (channel: string, input: ChannelSecretRevealInput, tenantId?: string) =>
+    api.post(
+      withTenant(`/channels/${encodeURIComponent(channel)}/secret`, tenantId),
+      channelSecretRevealResultSchema,
+      channelSecretRevealInputSchema.parse(input)
+    ),
   saveChannelConfig: (channel: string, input: ChannelSaveInput, tenantId?: string) =>
     api.put(withTenant(`/channels/${encodeURIComponent(channel)}`, tenantId), channelConfigSchema, channelSaveInputSchema.parse(input))
 };
@@ -243,7 +250,7 @@ export type {
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult, TenantTestMessageResult,
   ConversationSummary, ConversationEvent,
-  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig, FeishuWsStatus,
+  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig, ChannelSecretRevealInput, FeishuWsStatus,
   FeishuWsVerifyInput, FeishuWsVerifyResult, FeishuSendTestInput,
   HealthStatus, Overview
 };

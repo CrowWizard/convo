@@ -586,7 +586,7 @@ export type ProductSkuDetail = z.infer<typeof productSkuDetailSchema>;
 
 /* -------------------------------- channels --------------------------------- */
 
-export const channelTypeSchema = z.enum(["libredesk", "feishu", "wecom_kf", "wechat_official", "telegram", "api"]);
+export const channelTypeSchema = z.enum(["libredesk", "omnipulse", "feishu", "wecom_kf", "wechat_official", "telegram", "api"]);
 
 export const channelCapabilitySchema = z.object({
   channel: z.string(),
@@ -652,6 +652,13 @@ export const feishuSendTestInputSchema = z.object({
 
 export const feishuSendTestResultSchema = z.object({ ok: z.boolean() });
 
+export const channelSecretRevealInputSchema = z.object({
+  field: z.enum(["webhookSecret", "apiKey", "apiSecret", "appSecret", "corpSecret", "callbackToken", "encodingAesKey"]),
+  password: z.string().min(1)
+});
+
+export const channelSecretRevealResultSchema = z.object({ value: z.string().min(1) });
+
 export const channelSaveInputSchema = z.object({
   channel: channelTypeSchema,
   externalTenantId: z.string().min(1).nullable().optional(),
@@ -686,6 +693,7 @@ export const channelSaveInputSchema = z.object({
 
 export type ChannelCapability = z.infer<typeof channelCapabilitySchema>;
 export type ChannelConfig = z.infer<typeof channelConfigSchema>;
+export type ChannelSecretRevealInput = z.infer<typeof channelSecretRevealInputSchema>;
 export type ChannelSaveInput = z.infer<typeof channelSaveInputSchema>;
 export type FeishuWsStatus = z.infer<typeof feishuWsStatusSchema>;
 export type FeishuWsVerifyInput = z.infer<typeof feishuWsVerifyInputSchema>;

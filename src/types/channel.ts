@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const ChannelType = {
   Libredesk: "libredesk",
+  Omnipulse: "omnipulse",
   Feishu: "feishu",
   WecomKf: "wecom_kf",
   WechatOfficial: "wechat_official",
@@ -13,6 +14,7 @@ export type ChannelType = (typeof ChannelType)[keyof typeof ChannelType];
 
 export const channelTypeSchema = z.enum([
   ChannelType.Libredesk,
+  ChannelType.Omnipulse,
   ChannelType.Feishu,
   ChannelType.WecomKf,
   ChannelType.WechatOfficial,

@@ -2,6 +2,7 @@ import { createCipheriv, createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeishuAdapter } from "../src/channels/feishu/feishu.adapter.js";
 import { LibredeskAdapter } from "../src/channels/libredesk/libredesk.adapter.js";
+import { OmnipulseAdapter } from "../src/channels/omnipulse/omnipulse.adapter.js";
 import { WecomKfAdapter } from "../src/channels/wecom-kf/wecom-kf.adapter.js";
 import { createChannelRegistry } from "../src/channels/channel-container.js";
 import { ChannelRegistry } from "../src/channels/registry.js";
@@ -38,6 +39,25 @@ function createCurrentLibredeskPayload() {
       author: { id: 6, type: "visitor" }
     },
     timestamp: "2026-06-22T05:30:53Z"
+  };
+}
+
+function createOmnipulsePayload(overrides: Record<string, unknown> = {}) {
+  return {
+    event: "message.incoming",
+    timestamp: "2026-07-07T10:00:00Z",
+    payload: {
+      message_id: "wamid.xxx",
+      session_id: "sess_xxx",
+      chat_id: "85212345678@s.whatsapp.net",
+      direction: "incoming",
+      type: "text",
+      subtype: "",
+      text: "你好，我想咨询订单",
+      sender_id: "85212345678@s.whatsapp.net",
+      sent_at: "2026-07-07T10:00:00Z"
+    },
+    ...overrides
   };
 }
 
@@ -506,6 +526,163 @@ describe("LibredeskAdapter", () => {
       CUSTOMER_CHAT_TIMEOUT_MS: 10_000
     });
     expect(registry.get(ChannelType.Libredesk)).toBeUndefined();
+  });
+});
+
+describe("OmnipulseAdapter", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function signedOmnipulseRequest(tenantId: string, body: unknown, rawBody = JSON.stringify(body)) {
+    const signature = "sha256=" + createHmac("sha256", "secret123").update(rawBody).digest("hex");
+
+    return {
+      tenantId,
+      headers: { "x-omnipulse-signature": signature },
+      body,
+      rawBody: Buffer.from(rawBody)
+    };
+  }
+
+  it("normalize should produce NormalizedIncomingMessage for incoming text", async () => {
+    const adapter = new OmnipulseAdapter();
+    const result = await adapter.normalize("t1", createOmnipulsePayload());
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      tenantId: "t1",
+      channel: ChannelType.Omnipulse,
+      userId: "85212345678@s.whatsapp.net",
+      sessionId: "sess_xxx:85212345678@s.whatsapp.net",
+      messageId: "wamid.xxx",
+      text: "你好，我想咨询订单",
+      metadata: {
+        externalConversationId: "sess_xxx:85212345678@s.whatsapp.net",
+        omnipulseSessionId: "sess_xxx",
+        chatId: "85212345678@s.whatsapp.net"
+      }
+    });
+  });
+
+  it("normalize should filter unsupported events", async () => {
+    const adapter = new OmnipulseAdapter();
+    const result = await adapter.normalize("t1", createOmnipulsePayload({ event: "message.updated" }));
+    expect(result).toEqual([]);
+  });
+
+  it("verify should accept route tenant with valid signature", async () => {
+    const adapter = new OmnipulseAdapter([{
+      tenantId: "t1",
+      webhookSecret: "secret123",
+      apiBaseUrl: undefined,
+      apiSecret: undefined
+    }]);
+    const body = createOmnipulsePayload();
+
+    await expect(adapter.verify(signedOmnipulseRequest("t1", body))).resolves.toEqual({ tenantId: "t1" });
+  });
+
+  it("verify should reject invalid signature", async () => {
+    const adapter = new OmnipulseAdapter([{
+      tenantId: "t1",
+      webhookSecret: "secret123",
+      apiBaseUrl: undefined,
+      apiSecret: undefined
+    }]);
+
+    await expect(adapter.verify({
+      tenantId: "t1",
+      headers: { "x-omnipulse-signature": "sha256=bad" },
+      body: createOmnipulsePayload(),
+      rawBody: Buffer.from("{}")
+    })).resolves.toBeNull();
+  });
+
+  it("send should call OmniPulse text message endpoint with bearer secret", async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ message_id: "msg_xxx", status: "queued" }), { status: 202 });
+    });
+    const adapter = new OmnipulseAdapter([{
+      tenantId: "t1",
+      webhookSecret: "secret123",
+      apiBaseUrl: "https://omnipulse.example",
+      apiSecret: "account-secret"
+    }]);
+
+    await adapter.send({
+      id: "out-1",
+      tenantId: "t1",
+      channel: ChannelType.Omnipulse,
+      externalConversationId: "sess_xxx:85212345678@s.whatsapp.net",
+      content: "您好，订单问题我来帮您确认。",
+      createdAt: new Date().toISOString()
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://omnipulse.example/v1/sessions/sess_xxx/messages/text");
+    expect(calls[0]?.init?.headers).toMatchObject({
+      "content-type": "application/json",
+      authorization: "Bearer account-secret"
+    });
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      chat_id: "85212345678@s.whatsapp.net",
+      text: "您好，订单问题我来帮您确认。"
+    });
+  });
+
+  it("verify and send should use active DB channel config", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.channels.push({
+      tenantId: "tenant-db",
+      channel: ChannelType.Omnipulse,
+      externalTenantId: null,
+      inboxId: null,
+      status: "active",
+      config: {
+        webhookSecret: "db-secret",
+        apiBaseUrl: "https://omnipulse.example",
+        apiSecret: "db-api-secret"
+      }
+    });
+    const adapter = new OmnipulseAdapter([], store);
+    const payload = createOmnipulsePayload();
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", "db-secret").update(rawBody).digest("hex");
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify({ message_id: "msg_xxx", status: "queued" }), { status: 202 });
+    });
+
+    await expect(adapter.verify({ tenantId: "tenant-db", headers: { "x-omnipulse-signature": signature }, body: payload, rawBody }))
+      .resolves.toEqual({ tenantId: "tenant-db" });
+    await adapter.send({
+      id: "out-db",
+      tenantId: "tenant-db",
+      channel: ChannelType.Omnipulse,
+      externalConversationId: "sess_db:chat_db",
+      content: "你好",
+      createdAt: new Date().toISOString()
+    });
+
+    expect(calls[0]?.init?.headers).toMatchObject({ authorization: "Bearer db-api-secret" });
+  });
+
+  it("channel registry should register OmniPulse with tenant config", () => {
+    const registry = createChannelRegistry({
+      PORT: 3000,
+      DATABASE_URL: "postgres://postgres:postgres@localhost:5432/convo",
+      REDIS_URL: "redis://localhost:6379",
+      FLOW_DIRECTORY: "flows",
+      PRODUCT_CATALOG_DRIVER: "memory",
+      CUSTOMER_CHAT_AGENT_NAME: "客服 010",
+      CUSTOMER_CHAT_TIMEOUT_MS: 10_000
+    }, new InMemoryTenantConfigStore());
+    expect(registry.get(ChannelType.Omnipulse)).toBeInstanceOf(OmnipulseAdapter);
   });
 });
 

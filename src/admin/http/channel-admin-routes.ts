@@ -1,4 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
+import bcrypt from "bcryptjs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -53,6 +54,11 @@ const feishuSendTestInputSchema = z.object({
   receiveId: z.string().min(1),
   receiveIdType: z.enum(["chat_id", "open_id", "user_id", "union_id", "email"]),
   content: z.string().min(1).default("飞书发送测试")
+}).strict();
+
+const channelSecretRevealInputSchema = z.object({
+  field: z.enum(["webhookSecret", "apiKey", "apiSecret", "appSecret", "corpSecret", "callbackToken", "encodingAesKey"]),
+  password: z.string().min(1)
 }).strict();
 
 type ChannelSaveInput = z.output<typeof channelSaveInputSchema>;
@@ -256,6 +262,29 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
     return rows[0] === undefined ? defaultChannelConfig(tenantId, channel) : mapChannelConfig(rows[0]);
   }));
 
+  app.post("/api/admin/channels/:channel/secret", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+    const channel = parseChannel(readParam(request, "channel"));
+    const input = parseBody(channelSecretRevealInputSchema, request.body);
+
+    await verifyActorPassword(db, actor.id, input.password);
+
+    const rows = await db.select().from(tenantChannelConfigs).where(and(
+      eq(tenantChannelConfigs.tenantId, tenantId),
+      eq(tenantChannelConfigs.channel, channel)
+    )).limit(1);
+    const row = requireRow(rows[0], "channel_config_not_found", "渠道配置不存在");
+    const secret = readConfigString(toRecord(row.config), input.field);
+
+    if (secret === undefined) {
+      throw new HttpError(404, "channel_secret_not_found", "该密钥尚未配置");
+    }
+
+    return { value: secret };
+  }));
+
   app.put("/api/admin/channels/:channel", route(async (request) => {
     const actor = await requireActor(db, request);
     assertJsonRequest(request);
@@ -267,8 +296,8 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
       throw new HttpError(400, "channel_mismatch", "路径 channel 与请求体 channel 不一致");
     }
 
-    if (channel !== ChannelType.Libredesk && channel !== ChannelType.Feishu && channel !== ChannelType.WecomKf) {
-      throw new HttpError(400, "channel_not_supported", "当前后台支持配置 Libredesk、飞书和企业微信客服，其他渠道即将支持");
+    if (channel !== ChannelType.Libredesk && channel !== ChannelType.Omnipulse && channel !== ChannelType.Feishu && channel !== ChannelType.WecomKf) {
+      throw new HttpError(400, "channel_not_supported", "当前后台支持配置 Libredesk、OmniPulse、飞书和企业微信客服，其他渠道即将支持");
     }
 
     const existingRows = await db.select().from(tenantChannelConfigs).where(and(
@@ -303,6 +332,7 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
 function channelCapabilities() {
   return [
     { channel: ChannelType.Libredesk, label: "Libredesk", enabled: true },
+    { channel: ChannelType.Omnipulse, label: "OmniPulse", enabled: true },
     { channel: ChannelType.Feishu, label: "飞书", enabled: true },
     { channel: ChannelType.WecomKf, label: "企业微信客服", enabled: true },
     { channel: ChannelType.WechatOfficial, label: "微信公众号", enabled: false, disabledReason: "即将支持" },
@@ -456,6 +486,21 @@ function readConfigString(config: Record<string, unknown>, key: string): string 
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
+async function verifyActorPassword(db: AppDatabase, actorId: string, password: string): Promise<void> {
+  const rows = await db.select().from(adminAccounts).where(eq(adminAccounts.id, actorId)).limit(1);
+  const account = requireRow(rows[0], "account_not_found", "账号不存在");
+
+  if (account.status !== "active") {
+    throw new HttpError(401, "unauthorized", "账号不可用");
+  }
+
+  const passwordOk = await bcrypt.compare(password, account.passwordHash);
+
+  if (!passwordOk) {
+    throw new HttpError(403, "invalid_password", "密码不正确");
+  }
+}
+
 function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<string, unknown> {
   const current = toRecord(existing);
   const next: Record<string, unknown> = { ...current, ...input.config.extra };
@@ -556,7 +601,7 @@ function mapChannelConfig(row: typeof tenantChannelConfigs.$inferSelect) {
     status: row.status,
     config: sanitizeConfig(config),
     hasWebhookSecret: typeof config.webhookSecret === "string" && config.webhookSecret.length > 0,
-    hasApiCredentials: apiKey && apiSecret,
+    hasApiCredentials: row.channel === ChannelType.Omnipulse ? apiSecret : apiKey && apiSecret,
     hasVerificationToken: typeof config.verificationToken === "string" && config.verificationToken.length > 0,
     hasAppCredentials: appId && appSecret,
     hasCallbackToken: typeof config.callbackToken === "string" && config.callbackToken.length > 0,

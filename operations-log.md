@@ -259,3 +259,13 @@
 | 2026-07-06 13:31 CST | 验证企业微信客服渠道 MVP | `pnpm run build`、`pnpm run test:run`、`pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build` 均通过；全量测试 17 个文件、126 个用例通过。 |
 | 2026-07-06 13:36 CST | 调整 Channels 页面为可选渠道配置 | 已将左侧“渠道能力”从静态展示改为可点击选择；右侧按当前选中渠道只显示一个配置表单，默认选择第一个可配置渠道，禁用渠道不可点击。 |
 | 2026-07-06 13:36 CST | 验证 Channels 渠道选择交互 | `pnpm --filter convo-admin typecheck` 与 `pnpm --filter convo-admin build` 均通过。 |
+| 2026-07-07 12:40 CST | 新增 OmniPulse 渠道并增强密钥生成 | 已新增 `omnipulse` 渠道类型、`OmnipulseAdapter`、固定回调入口 `/api/channels/omnipulse/{tenantId}/webhook`、HMAC SHA256 验签、`message.incoming` 标准化、Bearer 出站发送、后台 OmniPulse 配置表单，并为 Libredesk/OmniPulse webhook secret 添加前端点击生成功能。 |
+| 2026-07-07 12:47 CST | 验证 OmniPulse 渠道接入 | `pnpm run build`、`pnpm vitest run test/channel-adapter.test.ts test/channel-webhook.test.ts test/channel-admin.test.ts`、`pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`pnpm run test:run`、`git diff --check` 均通过；全量测试 18 个文件、139 个用例通过。 |
+| 2026-07-07 13:30 CST | 优化渠道密钥生成与复制交互 | 已将 Libredesk/OmniPulse webhook secret 输入区统一为密钥操作组件，增加复制按钮和复制成功反馈；桌面端使用输入框加按钮组，窄屏下按钮自动换行，避免生成与复制按钮挤压输入框。 |
+| 2026-07-07 13:31 CST | 验证渠道密钥复制交互 | `pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
+| 2026-07-07 13:38 CST | 调整渠道密钥复制规则 | Webhook Secret 复制按钮改为只要输入框有值就可点击，不再因脱敏值包含 `****` 禁用；适用于已保存脱敏值、手动输入值和新生成值。 |
+| 2026-07-07 13:39 CST | 验证渠道密钥复制规则 | `pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
+| 2026-07-07 13:40 CST | 修复渠道密钥复制兼容性 | Webhook Secret 复制逻辑增加 Clipboard API 失败后的隐藏 textarea 降级方案，解决非 HTTPS、权限限制或浏览器策略导致点击复制无内容的问题；已保存密钥仍只返回脱敏值，不在前端暴露原文。 |
+| 2026-07-07 13:41 CST | 验证渠道密钥复制兼容性 | `pnpm --filter convo-admin typecheck`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |
+| 2026-07-07 13:45 CST | 增加已保存渠道密钥二次验证复制 | 新增 `POST /api/admin/channels/:channel/secret`，当前管理员会话有效且原始密码校验通过后才返回指定 secret；前端在复制脱敏 Webhook Secret 时弹出密码框，校验通过后直接复制原始值，不在页面明文展示。 |
+| 2026-07-07 13:46 CST | 验证已保存渠道密钥二次验证复制 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、`pnpm vitest run test/channel-admin.test.ts`、`pnpm --filter convo-admin build`、`git diff --check` 均通过。 |

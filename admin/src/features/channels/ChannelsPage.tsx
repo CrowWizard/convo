@@ -6,6 +6,7 @@ import { AsyncBoundary } from "@/components/state-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { adminEndpoints, type ChannelConfig } from "@/lib/endpoints";
 import { useAsync, useMutation, type AsyncState } from "@/lib/use-async";
@@ -16,6 +17,14 @@ type LibredeskForm = {
   webhookSecret: string;
   apiBaseUrl: string;
   apiKey: string;
+  apiSecret: string;
+  sendTimeoutMs: number;
+};
+
+type OmnipulseForm = {
+  status: "active" | "inactive";
+  webhookSecret: string;
+  apiBaseUrl: string;
   apiSecret: string;
   sendTimeoutMs: number;
 };
@@ -53,6 +62,7 @@ export function ChannelsPage() {
   const [selectedChannel, setSelectedChannel] = useState("libredesk");
   const capabilities = useAsync((signal) => adminEndpoints.listChannelCapabilities(signal), []);
   const libredesk = useAsync((signal) => adminEndpoints.getChannelConfig("libredesk", activeTenantId, signal), [activeTenantId]);
+  const omnipulse = useAsync((signal) => adminEndpoints.getChannelConfig("omnipulse", activeTenantId, signal), [activeTenantId]);
   const feishu = useAsync((signal) => adminEndpoints.getChannelConfig("feishu", activeTenantId, signal), [activeTenantId]);
   const wecomKf = useAsync((signal) => adminEndpoints.getChannelConfig("wecom_kf", activeTenantId, signal), [activeTenantId]);
 
@@ -92,8 +102,8 @@ export function ChannelsPage() {
                       <div className="text-sm font-medium">{item.label}</div>
                       {item.disabledReason ? <div className="text-xs text-muted-foreground">{item.disabledReason}</div> : null}
                     </div>
-                    <Badge variant={channelBadge(item.channel, item.enabled, libredesk.data, feishu.data, wecomKf.data).variant}>
-                      {channelBadge(item.channel, item.enabled, libredesk.data, feishu.data, wecomKf.data).label}
+                    <Badge variant={channelBadge(item.channel, item.enabled, libredesk.data, omnipulse.data, feishu.data, wecomKf.data).variant}>
+                      {channelBadge(item.channel, item.enabled, libredesk.data, omnipulse.data, feishu.data, wecomKf.data).label}
                     </Badge>
                   </button>
                 ))}
@@ -106,6 +116,7 @@ export function ChannelsPage() {
             selectedChannel={selectedChannel}
             tenantId={activeTenantId}
             libredesk={libredesk}
+            omnipulse={omnipulse}
             feishu={feishu}
             wecomKf={wecomKf}
           />
@@ -119,15 +130,25 @@ function ChannelConfigPanel({
   selectedChannel,
   tenantId,
   libredesk,
+  omnipulse,
   feishu,
   wecomKf
 }: {
   selectedChannel: string;
   tenantId?: string;
   libredesk: AsyncState<ChannelConfig>;
+  omnipulse: AsyncState<ChannelConfig>;
   feishu: AsyncState<ChannelConfig>;
   wecomKf: AsyncState<ChannelConfig>;
 }) {
+  if (selectedChannel === "omnipulse") {
+    return (
+      <AsyncBoundary loading={omnipulse.loading} error={omnipulse.error} data={omnipulse.data} onRetry={omnipulse.reload}>
+        {(config) => <OmnipulseConfigForm config={config} tenantId={tenantId} onSaved={omnipulse.reload} />}
+      </AsyncBoundary>
+    );
+  }
+
   if (selectedChannel === "feishu") {
     return (
       <AsyncBoundary loading={feishu.loading} error={feishu.error} data={feishu.data} onRetry={feishu.reload}>
@@ -155,6 +176,7 @@ function channelBadge(
   channel: string,
   enabled: boolean,
   libredesk?: ChannelConfig,
+  omnipulse?: ChannelConfig,
   feishu?: ChannelConfig,
   wecomKf?: ChannelConfig
 ): { label: string; variant: "success" | "outline" } {
@@ -162,7 +184,7 @@ function channelBadge(
     return { label: "不可配置", variant: "outline" };
   }
 
-  const config = channel === "libredesk" ? libredesk : channel === "feishu" ? feishu : channel === "wecom_kf" ? wecomKf : undefined;
+  const config = channel === "libredesk" ? libredesk : channel === "omnipulse" ? omnipulse : channel === "feishu" ? feishu : channel === "wecom_kf" ? wecomKf : undefined;
   return config?.status === "active" ? { label: "启用", variant: "success" } : { label: "禁用", variant: "outline" };
 }
 
@@ -202,6 +224,10 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
     onSaved();
   };
 
+  const generateWebhookSecret = () => {
+    setForm({ ...form, webhookSecret: generateSecret() });
+  };
+
   return (
     <Card className="p-5 space-y-4">
       <div className="flex items-start justify-between gap-4">
@@ -232,7 +258,15 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
             <Input readOnly value={webhookPath("libredesk", config.tenantId)} />
           </FieldGroup>
           <FieldGroup label={config.hasWebhookSecret ? "签名密钥（已配置）" : "签名密钥"} helper={maskedConfigValue(config, "webhookSecretMasked") ?? "用于校验 x-libredesk-signature，保存后只显示脱敏值。"}>
-            <Input type="password" value={form.webhookSecret} onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })} placeholder={maskedConfigValue(config, "webhookSecretMasked") ?? "请输入签名密钥"} />
+            <SecretActionInput
+              value={form.webhookSecret}
+              channel="libredesk"
+              tenantId={tenantId}
+              secretField="webhookSecret"
+              onChange={(value) => setForm({ ...form, webhookSecret: value })}
+              onGenerate={generateWebhookSecret}
+              placeholder={maskedConfigValue(config, "webhookSecretMasked") ?? "请输入签名密钥"}
+            />
           </FieldGroup>
         </div>
       </ConfigSection>
@@ -255,6 +289,95 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
       </ConfigSection>
       {mutation.error ? <p className="text-sm text-destructive">{mutation.error.message}</p> : null}
       <Button variant="primary" onClick={save} disabled={mutation.submitting}>保存 Libredesk 配置</Button>
+    </Card>
+  );
+}
+
+function OmnipulseConfigForm({ config, tenantId, onSaved }: { config: ChannelConfig; tenantId?: string; onSaved: () => void }) {
+  const [form, setForm] = useState<OmnipulseForm>(() => omnipulseFormFromConfig(config));
+  const mutation = useMutation<ChannelConfig>();
+
+  useEffect(() => {
+    setForm(omnipulseFormFromConfig(config));
+  }, [config]);
+
+  const save = async () => {
+    await mutation.submit(() => adminEndpoints.saveChannelConfig("omnipulse", {
+      channel: "omnipulse",
+      status: form.status,
+      config: {
+        webhookSecret: form.webhookSecret || undefined,
+        apiBaseUrl: form.apiBaseUrl || undefined,
+        apiSecret: form.apiSecret || undefined,
+        sendTimeoutMs: form.sendTimeoutMs,
+        extra: {}
+      }
+    }, tenantId));
+    onSaved();
+  };
+
+  const generateWebhookSecret = () => {
+    setForm({ ...form, webhookSecret: generateSecret() });
+  };
+
+  return (
+    <Card className="p-5 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold">OmniPulse</h2>
+          <p className="text-sm text-muted-foreground">配置 OmniPulse 消息入站回调与本系统回复 WhatsApp 客户时调用的 OmniPulse API。</p>
+        </div>
+        <Badge variant={config.status === "active" ? "success" : "outline"}>{config.status}</Badge>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <FieldGroup label="启用状态">
+          <select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as OmnipulseForm["status"] })} className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm">
+            <option value="active">启用</option>
+            <option value="inactive">停用</option>
+          </select>
+        </FieldGroup>
+        <FieldGroup label="请求超时（毫秒）" helper="本系统向 OmniPulse 发送消息时使用。">
+          <Input type="number" value={form.sendTimeoutMs} onChange={(event) => setForm({ ...form, sendTimeoutMs: Number(event.target.value) })} />
+        </FieldGroup>
+      </div>
+
+      <ConfigSection
+        title="1. 给 OmniPulse 的回调入口"
+        description="OmniPulse 收到 WhatsApp 用户消息后调用这个入口。本系统用签名密钥校验 X-OmniPulse-Signature，密钥不会作为 URL 参数传输。"
+      >
+        <div className="grid gap-4 md:grid-cols-2">
+          <FieldGroup label="回调路径" helper="部署域名由当前环境决定，把完整域名加在路径前填写到 OmniPulse Settings。">
+            <Input readOnly value={webhookPath("omnipulse", config.tenantId)} />
+          </FieldGroup>
+          <FieldGroup label={config.hasWebhookSecret ? "Webhook Secret（已配置）" : "Webhook Secret"} helper={maskedConfigValue(config, "webhookSecretMasked") ?? "用于校验 sha256 HMAC 签名，保存后只显示脱敏值。"}>
+            <SecretActionInput
+              value={form.webhookSecret}
+              channel="omnipulse"
+              tenantId={tenantId}
+              secretField="webhookSecret"
+              onChange={(value) => setForm({ ...form, webhookSecret: value })}
+              onGenerate={generateWebhookSecret}
+              placeholder={maskedConfigValue(config, "webhookSecretMasked") ?? "请输入 Webhook Secret"}
+            />
+          </FieldGroup>
+        </div>
+      </ConfigSection>
+
+      <ConfigSection
+        title="2. 本系统发送消息到 OmniPulse"
+        description="AI 生成回复后，本系统调用 /v1/sessions/{session_id}/messages/text，并使用 account API secret 做 Bearer 认证。"
+      >
+        <div className="grid gap-4 md:grid-cols-2">
+          <FieldGroup label="OmniPulse API 地址" helper="例如 https://omnipulse.example，不包含 /v1。">
+            <Input value={form.apiBaseUrl} onChange={(event) => setForm({ ...form, apiBaseUrl: event.target.value })} placeholder="https://omnipulse.example" />
+          </FieldGroup>
+          <FieldGroup label={config.hasApiCredentials ? "OmniPulse Secret（已配置）" : "OmniPulse Secret"} helper={maskedConfigValue(config, "apiSecretMasked") ?? "Settings 中生成或设置的 account API secret。"}>
+            <Input type="password" value={form.apiSecret} onChange={(event) => setForm({ ...form, apiSecret: event.target.value })} placeholder={maskedConfigValue(config, "apiSecretMasked") ?? "请输入 OmniPulse Secret"} />
+          </FieldGroup>
+        </div>
+      </ConfigSection>
+      {mutation.error ? <p className="text-sm text-destructive">{mutation.error.message}</p> : null}
+      <Button variant="primary" onClick={save} disabled={mutation.submitting}>保存 OmniPulse 配置</Button>
     </Card>
   );
 }
@@ -558,6 +681,120 @@ function ConfigSection({ title, description, children }: { title: string; descri
   );
 }
 
+function SecretActionInput({
+  value,
+  channel,
+  tenantId,
+  secretField,
+  placeholder,
+  onChange,
+  onGenerate
+}: {
+  value: string;
+  channel: string;
+  tenantId?: string;
+  secretField: "webhookSecret" | "apiKey" | "apiSecret" | "appSecret" | "corpSecret" | "callbackToken" | "encodingAesKey";
+  placeholder: string;
+  onChange: (value: string) => void;
+  onGenerate: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const revealSecret = useMutation<{ value: string }>();
+  const canCopy = value.trim().length > 0;
+  const needsPasswordReveal = value.includes("****");
+
+  const copySecret = async () => {
+    if (!canCopy) {
+      return;
+    }
+
+    if (needsPasswordReveal) {
+      setPasswordDialogOpen(true);
+      return;
+    }
+
+    await copyText(value);
+    showCopied();
+  };
+
+  const copyRevealedSecret = async () => {
+    const result = await revealSecret.submit(() => adminEndpoints.revealChannelSecret(channel, {
+      field: secretField,
+      password
+    }, tenantId));
+
+    if (result === undefined) {
+      return;
+    }
+
+    await copyText(result.value);
+    setPassword("");
+    setPasswordDialogOpen(false);
+    showCopied();
+  };
+
+  const closePasswordDialog = () => {
+    setPassword("");
+    setPasswordDialogOpen(false);
+  };
+
+  const showCopied = () => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1_500);
+  };
+
+  return (
+    <>
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <Input
+          type="password"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          className="min-w-0"
+        />
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <Button type="button" onClick={onGenerate}>生成</Button>
+          <Button type="button" onClick={copySecret} disabled={!canCopy}>{copied ? "已复制" : "复制"}</Button>
+        </div>
+      </div>
+      <Dialog
+        open={passwordDialogOpen}
+        onClose={closePasswordDialog}
+        title="复制已保存密钥"
+        description="请输入当前登录账号的原始密码。校验通过后只复制一次密钥原文，不会在页面显示。"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={closePasswordDialog}>取消</Button>
+            <Button variant="primary" size="sm" onClick={copyRevealedSecret} disabled={password.length === 0 || revealSecret.submitting}>
+              {revealSecret.submitting ? "验证中..." : "验证并复制"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <FieldGroup label="登录密码" helper="用于本次二次验证，不会保存到前端。">
+            <Input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && password.length > 0 && !revealSecret.submitting) {
+                  void copyRevealedSecret();
+                }
+              }}
+              autoFocus
+            />
+          </FieldGroup>
+          {revealSecret.error ? <p className="text-sm text-destructive">{revealSecret.error.message}</p> : null}
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
 type FeishuReceiveIdType = "chat_id" | "open_id" | "user_id" | "union_id" | "email";
 
 function feishuReceiveIdType(value: string): FeishuReceiveIdType {
@@ -617,6 +854,16 @@ function libredeskFormFromConfig(config: ChannelConfig): LibredeskForm {
   };
 }
 
+function omnipulseFormFromConfig(config: ChannelConfig): OmnipulseForm {
+  return {
+    status: config.status === "active" ? "active" : "inactive",
+    webhookSecret: typeof config.config.webhookSecretMasked === "string" ? config.config.webhookSecretMasked : "",
+    apiBaseUrl: typeof config.config.apiBaseUrl === "string" ? config.config.apiBaseUrl : "",
+    apiSecret: typeof config.config.apiSecretMasked === "string" ? config.config.apiSecretMasked : "",
+    sendTimeoutMs: typeof config.config.sendTimeoutMs === "number" ? config.config.sendTimeoutMs : 10_000
+  };
+}
+
 function feishuFormFromConfig(config: ChannelConfig): FeishuForm {
   return {
     externalTenantId: config.externalTenantId ?? "",
@@ -652,4 +899,35 @@ function wecomKfFormFromConfig(config: ChannelConfig): WecomKfForm {
 function emptyToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
+}
+
+function generateSecret(): string {
+  const bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function copyText(value: string): Promise<void> {
+  try {
+    await window.navigator.clipboard.writeText(value);
+    return;
+  } catch {
+    copyTextWithHiddenTextarea(value);
+  }
+}
+
+function copyTextWithHiddenTextarea(value: string): void {
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "true");
+  textarea.style.position = "fixed";
+  textarea.style.top = "0";
+  textarea.style.left = "0";
+  textarea.style.opacity = "0";
+
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  document.execCommand("copy");
+  document.body.removeChild(textarea);
 }
