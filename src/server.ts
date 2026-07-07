@@ -13,6 +13,7 @@ import { createDatabase } from "./db/drizzle.js";
 import { CachedTenantConfigStore, PostgresTenantConfigStore } from "./tenant/tenant-config-store.js";
 import { ProductImportProcessor } from "./products/import/product-import-processor.js";
 import { BullMqProductImportQueue, BullMqProductImportWorker } from "./products/import/product-import-queue.js";
+import { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
 
 const env = loadEnv();
 const channelDb = createDatabase(env.DATABASE_URL);
@@ -31,11 +32,13 @@ const outboundWorker = new BullMqOutboundMessageWorker(env.REDIS_URL, outboundPr
 const productImportQueue = new BullMqProductImportQueue(env.REDIS_URL);
 const productImportProcessor = new ProductImportProcessor(channelDb.db, env);
 const productImportWorker = new BullMqProductImportWorker(env.REDIS_URL, productImportProcessor);
+const feishuWsClientManager = new FeishuWsClientManager({ db: channelDb.db, queue });
+await feishuWsClientManager.start();
 
 const app = await createApp(runtime, {
   channels,
   queue,
-  admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue }
+  admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue, feishuWsStatusProvider: feishuWsClientManager }
 });
 
 let shuttingDown = false;
@@ -53,6 +56,7 @@ const cleanup = async (signal: NodeJS.Signals) => {
     await worker.close();
     await outboundWorker.close();
     await productImportWorker.close();
+    await feishuWsClientManager.close();
     await queue.close();
     await outboundQueue.close();
     await productImportQueue.close();

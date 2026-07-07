@@ -24,6 +24,7 @@
     "@ai-sdk/anthropic": "^3.0.85",
     "@ai-sdk/google": "^3.0.83",
     "@ai-sdk/openai": "^3.0.72",
+    "@larksuiteoapi/node-sdk": "^1.68.0",
     "ai": "^6.0.207",
     "bcryptjs": "^3.0.3",
     "bullmq": "^5.79.1",

@@ -19,7 +19,8 @@ import {
   productImportPreviewUpdateInputSchema,
   productImportSnapshotSessionSchema, productInputSchema, productSchema, productUpdateInputSchema,
   productManualTemplateInputSchema, productManualTemplateSchema,
-  channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema,
+  channelCapabilitySchema, channelConfigSchema, channelSaveInputSchema, feishuWsStatusSchema,
+  feishuWsVerifyInputSchema, feishuWsVerifyResultSchema, feishuSendTestInputSchema, feishuSendTestResultSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
   type IntentRouting, type IntentRecognizeResult,
@@ -31,7 +32,8 @@ import {
   type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductManualTemplateInput,
   type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
-  type ChannelConfig, type ChannelSaveInput,
+  type ChannelConfig, type ChannelSaveInput, type FeishuWsStatus,
+  type FeishuWsVerifyInput, type FeishuWsVerifyResult, type FeishuSendTestInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
   type AdminAccountUpdateInput
 } from "./contracts";
@@ -219,6 +221,16 @@ export const adminEndpoints = {
     api.get(withTenant("/channels", tenantId), optionalArray(z.array(channelConfigSchema)), signal),
   getChannelConfig: (channel: string, tenantId?: string, signal?: AbortSignal) =>
     api.get(withTenant(`/channels/${encodeURIComponent(channel)}`, tenantId), channelConfigSchema, signal),
+  getFeishuWsStatus: (tenantId?: string, signal?: AbortSignal) =>
+    api.get(withTenant("/channels/feishu/ws/status", tenantId), feishuWsStatusSchema, signal),
+  verifyFeishuWsConnection: (input: FeishuWsVerifyInput, tenantId?: string) =>
+    api.post(withTenant("/channels/feishu/ws/verify", tenantId), feishuWsVerifyResultSchema, feishuWsVerifyInputSchema.parse(input)),
+  connectFeishuWs: (input: FeishuWsVerifyInput, tenantId?: string) =>
+    api.post(withTenant("/channels/feishu/ws/connect", tenantId), feishuWsVerifyResultSchema, feishuWsVerifyInputSchema.parse(input)),
+  disconnectFeishuWs: (tenantId?: string) =>
+    api.post(withTenant("/channels/feishu/ws/disconnect", tenantId), feishuWsStatusSchema),
+  sendFeishuTestMessage: (input: FeishuSendTestInput, tenantId?: string) =>
+    api.post(withTenant("/channels/feishu/send-test", tenantId), feishuSendTestResultSchema, feishuSendTestInputSchema.parse(input)),
   saveChannelConfig: (channel: string, input: ChannelSaveInput, tenantId?: string) =>
     api.put(withTenant(`/channels/${encodeURIComponent(channel)}`, tenantId), channelConfigSchema, channelSaveInputSchema.parse(input))
 };
@@ -231,6 +243,7 @@ export type {
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult, TenantTestMessageResult,
   ConversationSummary, ConversationEvent,
-  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig,
+  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig, FeishuWsStatus,
+  FeishuWsVerifyInput, FeishuWsVerifyResult, FeishuSendTestInput,
   HealthStatus, Overview
 };

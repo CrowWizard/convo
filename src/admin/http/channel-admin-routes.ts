@@ -1,10 +1,11 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AppDatabase } from "../../db/drizzle.js";
 import { adminAccounts, adminSessions, tenantChannelConfigs, tenants } from "../../db/schema/index.js";
 import { ChannelType, channelTypeSchema } from "../../types/channel.js";
+import { FeishuAdapter } from "../../channels/feishu/feishu.adapter.js";
 
 const SESSION_COOKIE = "convo_admin_session";
 
@@ -35,14 +36,69 @@ const channelSaveInputSchema = z.object({
     openKfId: z.string().optional(),
     receiveIdType: z.string().optional(),
     sendTimeoutMs: z.number().int().positive().optional(),
+    mode: z.enum(["webhook", "websocket"]).optional(),
     extra: z.record(z.unknown()).default({})
   }).strict()
 }).strict();
 
+const feishuWsVerifyInputSchema = z.object({
+  status: z.enum(["active", "inactive"]),
+  mode: z.enum(["webhook", "websocket"]),
+  appId: z.string().optional(),
+  appSecret: z.string().optional(),
+  apiBaseUrl: z.string().optional()
+}).strict();
+
+const feishuSendTestInputSchema = z.object({
+  receiveId: z.string().min(1),
+  receiveIdType: z.enum(["chat_id", "open_id", "user_id", "union_id", "email"]),
+  content: z.string().min(1).default("飞书发送测试")
+}).strict();
+
 type ChannelSaveInput = z.output<typeof channelSaveInputSchema>;
+type FeishuWsVerifyInputBody = z.output<typeof feishuWsVerifyInputSchema>;
 
 type ChannelAdminRoutesOptions = {
   db: AppDatabase;
+  feishuWsStatusProvider?: FeishuWsStatusProvider;
+  feishuWsVerifier?: FeishuWsVerifier;
+};
+
+type FeishuWsStatusProvider = {
+  status(tenantId: string): FeishuWsStatus;
+};
+
+type FeishuWsVerifier = {
+  verifyConnection(input: FeishuWsVerifyInput): Promise<FeishuWsVerifyResult>;
+  connectConnection(input: FeishuWsVerifyInput): Promise<FeishuWsVerifyResult>;
+  disconnect(tenantId: string): Promise<FeishuWsStatus>;
+};
+
+type FeishuWsStatus = {
+  tenantId: string;
+  appId?: string;
+  mode: "webhook" | "websocket";
+  connected: boolean;
+  startedAt?: string;
+  lastConnectedAt?: string;
+  lastEventAt?: string;
+  lastError?: string;
+};
+
+type FeishuWsVerifyInput = FeishuWsVerifyInputBody & {
+  tenantId: string;
+};
+
+type FeishuWsVerifyResult = {
+  tenantId: string;
+  mode: "webhook" | "websocket";
+  connected: boolean;
+  code?: string;
+  message?: string;
+  appId?: string;
+  domain?: string;
+  sdkState?: string;
+  lastConnectedAt?: string;
 };
 
 type AdminActor = {
@@ -77,6 +133,116 @@ export async function registerChannelAdminRoutes(app: FastifyInstance, options: 
     const rows = await db.select().from(tenantChannelConfigs).where(eq(tenantChannelConfigs.tenantId, tenantId))
       .orderBy(desc(tenantChannelConfigs.updatedAt));
     return rows.map(mapChannelConfig);
+  }));
+
+  app.get("/api/admin/channels/feishu/ws/status", route(async (request) => {
+    const actor = await requireActor(db, request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+    return options.feishuWsStatusProvider?.status(tenantId) ?? {
+      tenantId,
+      mode: "webhook",
+      connected: false,
+      lastError: "feishu_ws_not_started"
+    };
+  }));
+
+  app.post("/api/admin/channels/feishu/ws/verify", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+    const input = parseBody(feishuWsVerifyInputSchema, request.body);
+
+    if (options.feishuWsVerifier === undefined) {
+      return {
+        tenantId,
+        mode: input.mode,
+        connected: false,
+        code: "feishu_ws_verifier_unavailable",
+        message: "飞书长连接验证器未启动，请确认服务端已启用 FeishuWsClientManager。"
+      };
+    }
+
+    return options.feishuWsVerifier.verifyConnection({ tenantId, ...input });
+  }));
+
+  app.post("/api/admin/channels/feishu/ws/connect", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+    const input = parseBody(feishuWsVerifyInputSchema, request.body);
+
+    if (options.feishuWsVerifier === undefined) {
+      return {
+        tenantId,
+        mode: input.mode,
+        connected: false,
+        code: "feishu_ws_verifier_unavailable",
+        message: "飞书长连接管理器未启动，请确认服务端已启用 FeishuWsClientManager。"
+      };
+    }
+
+    const config = await saveFeishuWsInput(db, tenantId, input);
+    return options.feishuWsVerifier.connectConnection({
+      tenantId,
+      status: "active",
+      mode: "websocket",
+      appId: readConfigString(config, "appId"),
+      appSecret: readConfigString(config, "appSecret"),
+      apiBaseUrl: readConfigString(config, "apiBaseUrl")
+    });
+  }));
+
+  app.post("/api/admin/channels/feishu/ws/disconnect", route(async (request) => {
+    const actor = await requireActor(db, request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+
+    if (options.feishuWsVerifier === undefined) {
+      return { tenantId, mode: "websocket", connected: false, lastError: "feishu_ws_not_started" };
+    }
+
+    return options.feishuWsVerifier.disconnect(tenantId);
+  }));
+
+  app.post("/api/admin/channels/feishu/send-test", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request));
+    const input = parseBody(feishuSendTestInputSchema, request.body);
+    const adapter = new FeishuAdapter([], { getChannelConfig: async (lookup) => {
+      if (lookup.tenantId !== tenantId || lookup.channel !== ChannelType.Feishu) {
+        return undefined;
+      }
+
+      const rows = await db.select().from(tenantChannelConfigs).where(and(
+        eq(tenantChannelConfigs.tenantId, tenantId),
+        eq(tenantChannelConfigs.channel, ChannelType.Feishu),
+        eq(tenantChannelConfigs.status, "active")
+      )).limit(1);
+      const row = rows[0];
+      return row === undefined ? undefined : {
+        tenantId: row.tenantId,
+        channel: row.channel,
+        externalTenantId: row.externalTenantId,
+        inboxId: row.inboxId,
+        status: row.status,
+        config: { ...toRecord(row.config), receiveIdType: input.receiveIdType }
+      };
+    }, getActiveTenant: async () => undefined, getPublishedFlows: async () => [], getPublishedFlow: async () => undefined, getPublishedIntents: async () => undefined, getDefaultAgent: async () => undefined });
+
+    try {
+      await adapter.send({
+        id: randomUUID(),
+        tenantId,
+        channel: ChannelType.Feishu,
+        externalConversationId: input.receiveId,
+        content: input.content,
+        createdAt: new Date().toISOString()
+      });
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new HttpError(400, "feishu_send_test_failed", `飞书测试发送失败：${message}`);
+    }
   }));
 
   app.get("/api/admin/channels/:channel", route(async (request) => {
@@ -239,13 +405,64 @@ function parseChannel(value: string): ChannelType {
   return parsed.data;
 }
 
+async function saveFeishuWsInput(
+  db: AppDatabase,
+  tenantId: string,
+  input: FeishuWsVerifyInputBody
+): Promise<Record<string, unknown>> {
+  const existingRows = await db.select().from(tenantChannelConfigs).where(and(
+    eq(tenantChannelConfigs.tenantId, tenantId),
+    eq(tenantChannelConfigs.channel, ChannelType.Feishu)
+  )).limit(1);
+  const existing = existingRows[0];
+  const saveInput: ChannelSaveInput = {
+    channel: ChannelType.Feishu,
+    status: input.status,
+    config: {
+      appId: input.appId,
+      appSecret: shouldSaveSecret(input.appSecret) ? input.appSecret : undefined,
+      apiBaseUrl: input.apiBaseUrl === undefined || input.apiBaseUrl.trim().length === 0 ? undefined : input.apiBaseUrl,
+      mode: input.mode,
+      extra: {}
+    }
+  };
+  const config = mergeChannelConfig(existing?.config, saveInput);
+
+  await db.insert(tenantChannelConfigs).values({
+    tenantId,
+    channel: ChannelType.Feishu,
+    externalTenantId: existing?.externalTenantId ?? null,
+    inboxId: existing?.inboxId ?? null,
+    status: input.status,
+    config
+  }).onConflictDoUpdate({
+    target: [tenantChannelConfigs.tenantId, tenantChannelConfigs.channel],
+    set: {
+      status: input.status,
+      config,
+      updatedAt: new Date()
+    }
+  });
+
+  return config;
+}
+
+function shouldSaveSecret(value: string | undefined): value is string {
+  return value !== undefined && value.trim().length > 0 && !value.includes("****");
+}
+
+function readConfigString(config: Record<string, unknown>, key: string): string | undefined {
+  const value = config[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<string, unknown> {
   const current = toRecord(existing);
   const next: Record<string, unknown> = { ...current, ...input.config.extra };
 
   if (input.config.clearWebhookSecret === true) {
     delete next.webhookSecret;
-  } else if (input.config.webhookSecret !== undefined && input.config.webhookSecret.trim().length > 0) {
+  } else if (shouldSaveSecret(input.config.webhookSecret)) {
     next.webhookSecret = input.config.webhookSecret;
   }
 
@@ -273,13 +490,14 @@ function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<
     next.receiveIdType = input.config.receiveIdType;
   }
   if (input.config.sendTimeoutMs !== undefined) next.sendTimeoutMs = input.config.sendTimeoutMs;
+  if (input.config.mode !== undefined) next.mode = input.config.mode;
 
   if (input.config.clearApiCredentials === true) {
     delete next.apiKey;
     delete next.apiSecret;
   } else {
-    if (input.config.apiKey !== undefined && input.config.apiKey.trim().length > 0) next.apiKey = input.config.apiKey;
-    if (input.config.apiSecret !== undefined && input.config.apiSecret.trim().length > 0) next.apiSecret = input.config.apiSecret;
+    if (shouldSaveSecret(input.config.apiKey)) next.apiKey = input.config.apiKey;
+    if (shouldSaveSecret(input.config.apiSecret)) next.apiSecret = input.config.apiSecret;
   }
 
   if (input.config.clearAppCredentials === true) {
@@ -287,7 +505,7 @@ function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<
     delete next.appSecret;
   } else {
     if (input.config.appId !== undefined && input.config.appId.trim().length > 0) next.appId = input.config.appId;
-    if (input.config.appSecret !== undefined && input.config.appSecret.trim().length > 0) next.appSecret = input.config.appSecret;
+    if (shouldSaveSecret(input.config.appSecret)) next.appSecret = input.config.appSecret;
   }
 
   if (input.config.clearCorpCredentials === true) {
@@ -295,7 +513,7 @@ function mergeChannelConfig(existing: unknown, input: ChannelSaveInput): Record<
     delete next.corpSecret;
   } else {
     if (input.config.corpId !== undefined && input.config.corpId.trim().length > 0) next.corpId = input.config.corpId;
-    if (input.config.corpSecret !== undefined && input.config.corpSecret.trim().length > 0) next.corpSecret = input.config.corpSecret;
+    if (shouldSaveSecret(input.config.corpSecret)) next.corpSecret = input.config.corpSecret;
   }
 
   return next;
@@ -351,17 +569,42 @@ function mapChannelConfig(row: typeof tenantChannelConfigs.$inferSelect) {
 
 function sanitizeConfig(config: Record<string, unknown>): Record<string, unknown> {
   const {
-    webhookSecret: _webhookSecret,
+    webhookSecret,
     verificationToken: _verificationToken,
-    apiKey: _apiKey,
-    apiSecret: _apiSecret,
-    appSecret: _appSecret,
+    apiKey,
+    apiSecret,
+    appSecret,
     corpSecret: _corpSecret,
     callbackToken: _callbackToken,
     encodingAesKey: _encodingAesKey,
     ...rest
   } = config;
+
+  if (typeof webhookSecret === "string" && webhookSecret.length > 0) {
+    rest.webhookSecretMasked = maskSecret(webhookSecret);
+  }
+
+  if (typeof apiKey === "string" && apiKey.length > 0) {
+    rest.apiKeyMasked = maskSecret(apiKey);
+  }
+
+  if (typeof apiSecret === "string" && apiSecret.length > 0) {
+    rest.apiSecretMasked = maskSecret(apiSecret);
+  }
+
+  if (typeof appSecret === "string" && appSecret.length > 0) {
+    rest.appSecretMasked = maskSecret(appSecret);
+  }
+
   return rest;
+}
+
+function maskSecret(value: string): string {
+  if (value.length <= 8) {
+    return `${value.slice(0, 2)}****${value.slice(-2)}`;
+  }
+
+  return `${value.slice(0, 4)}****${value.slice(-4)}`;
 }
 
 function requireRow<T>(row: T | undefined, code: string, message: string): T {

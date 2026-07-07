@@ -12,21 +12,18 @@ import { useAsync, useMutation, type AsyncState } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 
 type LibredeskForm = {
-  externalTenantId: string;
-  inboxId: string;
   status: "active" | "inactive";
   webhookSecret: string;
-  clearWebhookSecret: boolean;
   apiBaseUrl: string;
   apiKey: string;
   apiSecret: string;
-  clearApiCredentials: boolean;
   sendTimeoutMs: number;
 };
 
 type FeishuForm = {
   externalTenantId: string;
   status: "active" | "inactive";
+  mode: "webhook" | "websocket";
   verificationToken: string;
   clearVerificationToken: boolean;
   appId: string;
@@ -95,20 +92,24 @@ export function ChannelsPage() {
                       <div className="text-sm font-medium">{item.label}</div>
                       {item.disabledReason ? <div className="text-xs text-muted-foreground">{item.disabledReason}</div> : null}
                     </div>
-                    <Badge variant={item.enabled ? "success" : "outline"}>{item.enabled ? "可配置" : "禁用"}</Badge>
+                    <Badge variant={channelBadge(item.channel, item.enabled, libredesk.data, feishu.data, wecomKf.data).variant}>
+                      {channelBadge(item.channel, item.enabled, libredesk.data, feishu.data, wecomKf.data).label}
+                    </Badge>
                   </button>
                 ))}
               </div>
             </Card>
           )}
         </AsyncBoundary>
-        <ChannelConfigPanel
-          selectedChannel={selectedChannel}
-          tenantId={activeTenantId}
-          libredesk={libredesk}
-          feishu={feishu}
-          wecomKf={wecomKf}
-        />
+        <div className="min-w-0 min-h-[720px]">
+          <ChannelConfigPanel
+            selectedChannel={selectedChannel}
+            tenantId={activeTenantId}
+            libredesk={libredesk}
+            feishu={feishu}
+            wecomKf={wecomKf}
+          />
+        </div>
       </div>
     </>
   );
@@ -150,6 +151,21 @@ function ChannelConfigPanel({
   );
 }
 
+function channelBadge(
+  channel: string,
+  enabled: boolean,
+  libredesk?: ChannelConfig,
+  feishu?: ChannelConfig,
+  wecomKf?: ChannelConfig
+): { label: string; variant: "success" | "outline" } {
+  if (!enabled) {
+    return { label: "不可配置", variant: "outline" };
+  }
+
+  const config = channel === "libredesk" ? libredesk : channel === "feishu" ? feishu : channel === "wecom_kf" ? wecomKf : undefined;
+  return config?.status === "active" ? { label: "启用", variant: "success" } : { label: "禁用", variant: "outline" };
+}
+
 function channelItemClass(selected: boolean, enabled: boolean): string {
   const base = "flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition";
 
@@ -173,16 +189,12 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
   const save = async () => {
     await mutation.submit(() => adminEndpoints.saveChannelConfig("libredesk", {
       channel: "libredesk",
-      externalTenantId: emptyToNull(form.externalTenantId),
-      inboxId: emptyToNull(form.inboxId),
       status: form.status,
       config: {
         webhookSecret: form.webhookSecret || undefined,
-        clearWebhookSecret: form.clearWebhookSecret,
         apiBaseUrl: form.apiBaseUrl || undefined,
         apiKey: form.apiKey || undefined,
         apiSecret: form.apiSecret || undefined,
-        clearApiCredentials: form.clearApiCredentials,
         sendTimeoutMs: form.sendTimeoutMs,
         extra: {}
       }
@@ -219,14 +231,8 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
           <FieldGroup label="回调路径" helper="部署域名由当前环境决定，把完整域名加在路径前提供给 Libredesk。">
             <Input readOnly value={webhookPath("libredesk", config.tenantId)} />
           </FieldGroup>
-          <FieldGroup label={config.hasWebhookSecret ? "签名密钥（已配置）" : "签名密钥"} helper="用于校验 x-libredesk-signature，留空表示保留已保存密钥。">
-            <Input type="password" value={form.webhookSecret} onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })} />
-          </FieldGroup>
-          <FieldGroup label="Libredesk 租户标识" helper="可对应 x-libredesk-tenant-id 或外部租户标识，无法通过路径固定租户时使用。">
-            <Input value={form.externalTenantId} onChange={(event) => setForm({ ...form, externalTenantId: event.target.value })} />
-          </FieldGroup>
-          <FieldGroup label="Inbox ID" helper="用于从 webhook body 自动定位租户。">
-            <Input value={form.inboxId} onChange={(event) => setForm({ ...form, inboxId: event.target.value })} />
+          <FieldGroup label={config.hasWebhookSecret ? "签名密钥（已配置）" : "签名密钥"} helper={maskedConfigValue(config, "webhookSecretMasked") ?? "用于校验 x-libredesk-signature，保存后只显示脱敏值。"}>
+            <Input type="password" value={form.webhookSecret} onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })} placeholder={maskedConfigValue(config, "webhookSecretMasked") ?? "请输入签名密钥"} />
           </FieldGroup>
         </div>
       </ConfigSection>
@@ -239,18 +245,14 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
           <FieldGroup label="Libredesk API 地址" helper="例如 https://libredesk.example，不包含 /api/v1。">
             <Input value={form.apiBaseUrl} onChange={(event) => setForm({ ...form, apiBaseUrl: event.target.value })} placeholder="https://libredesk.example" />
           </FieldGroup>
-          <FieldGroup label={config.hasApiCredentials ? "API Key（已配置）" : "API Key"} helper="留空表示保留已保存凭证。">
-            <Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} />
+          <FieldGroup label={config.hasApiCredentials ? "API Key（已配置）" : "API Key"} helper={maskedConfigValue(config, "apiKeyMasked") ?? "保存后只显示脱敏值。"}>
+            <Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} placeholder={maskedConfigValue(config, "apiKeyMasked") ?? "请输入 API Key"} />
           </FieldGroup>
-          <FieldGroup label={config.hasApiCredentials ? "API Secret（已配置）" : "API Secret"} helper="与 API Key 配套保存。">
-            <Input type="password" value={form.apiSecret} onChange={(event) => setForm({ ...form, apiSecret: event.target.value })} />
+          <FieldGroup label={config.hasApiCredentials ? "API Secret（已配置）" : "API Secret"} helper={maskedConfigValue(config, "apiSecretMasked") ?? "保存后只显示脱敏值。"}>
+            <Input type="password" value={form.apiSecret} onChange={(event) => setForm({ ...form, apiSecret: event.target.value })} placeholder={maskedConfigValue(config, "apiSecretMasked") ?? "请输入 API Secret"} />
           </FieldGroup>
         </div>
       </ConfigSection>
-      <div className="flex flex-col gap-2 text-sm text-muted-foreground md:flex-row md:items-center">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={form.clearWebhookSecret} onChange={(event) => setForm({ ...form, clearWebhookSecret: event.target.checked })} /> 清除签名密钥</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={form.clearApiCredentials} onChange={(event) => setForm({ ...form, clearApiCredentials: event.target.checked })} /> 清除 API 凭证</label>
-      </div>
       {mutation.error ? <p className="text-sm text-destructive">{mutation.error.message}</p> : null}
       <Button variant="primary" onClick={save} disabled={mutation.submitting}>保存 Libredesk 配置</Button>
     </Card>
@@ -259,11 +261,24 @@ function LibredeskConfigForm({ config, tenantId, onSaved }: { config: ChannelCon
 
 function FeishuConfigForm({ config, tenantId, onSaved }: { config: ChannelConfig; tenantId?: string; onSaved: () => void }) {
   const [form, setForm] = useState<FeishuForm>(() => feishuFormFromConfig(config));
+  const [sendTest, setSendTest] = useState({ receiveId: "", content: "飞书发送测试" });
   const mutation = useMutation<ChannelConfig>();
+  const wsAction = useMutation<Awaited<ReturnType<typeof adminEndpoints.connectFeishuWs>>>();
+  const sendTestMutation = useMutation<Awaited<ReturnType<typeof adminEndpoints.sendFeishuTestMessage>>>();
+  const wsStatus = useAsync((signal) => adminEndpoints.getFeishuWsStatus(tenantId, signal), [tenantId]);
 
   useEffect(() => {
     setForm(feishuFormFromConfig(config));
   }, [config]);
+
+  useEffect(() => {
+    if (form.mode !== "websocket") {
+      return;
+    }
+
+    const timer = window.setInterval(() => wsStatus.reload(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [form.mode, wsStatus.reload]);
 
   const save = async () => {
     await mutation.submit(() => adminEndpoints.saveChannelConfig("feishu", {
@@ -279,10 +294,34 @@ function FeishuConfigForm({ config, tenantId, onSaved }: { config: ChannelConfig
         apiBaseUrl: form.apiBaseUrl || undefined,
         receiveIdType: form.receiveIdType || undefined,
         sendTimeoutMs: form.sendTimeoutMs,
+        mode: form.mode,
         extra: {}
       }
     }, tenantId));
     onSaved();
+  };
+
+  const connectWs = async () => {
+    await wsAction.submit(() => adminEndpoints.connectFeishuWs({
+      status: form.status,
+      mode: form.mode,
+      appId: form.appId || undefined,
+      appSecret: form.appSecret || undefined,
+      apiBaseUrl: form.apiBaseUrl || undefined
+    }, tenantId));
+    wsStatus.reload();
+  };
+
+  const disconnectWs = async () => {
+    await wsAction.submit(() => adminEndpoints.disconnectFeishuWs(tenantId) as ReturnType<typeof adminEndpoints.connectFeishuWs>);
+    wsStatus.reload();
+  };
+
+  const testFeishuSend = async () => {
+    await sendTestMutation.submit(() => adminEndpoints.sendFeishuTestMessage({
+      ...sendTest,
+      receiveIdType: feishuReceiveIdType(form.receiveIdType)
+    }, tenantId));
   };
 
   return (
@@ -301,51 +340,109 @@ function FeishuConfigForm({ config, tenantId, onSaved }: { config: ChannelConfig
             <option value="inactive">停用</option>
           </select>
         </FieldGroup>
+        <FieldGroup label="接入模式" helper="长连接模式不需要公网 Webhook 域名，适合测试服和内网环境。">
+          <select value={form.mode} onChange={(event) => setForm({ ...form, mode: event.target.value as FeishuForm["mode"] })} className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm">
+            <option value="webhook">HTTP Webhook</option>
+            <option value="websocket">长连接</option>
+          </select>
+        </FieldGroup>
         <FieldGroup label="请求超时（毫秒）" helper="本系统向飞书发送消息和获取 token 时使用。">
           <Input type="number" value={form.sendTimeoutMs} onChange={(event) => setForm({ ...form, sendTimeoutMs: Number(event.target.value) })} />
         </FieldGroup>
       </div>
 
       <ConfigSection
-        title="1. 给飞书的事件回调入口"
-        description="在飞书开放平台事件订阅中填写这个入口，并订阅 im.message.receive_v1。当前 MVP 先支持未加密事件。"
+        title="1. 飞书应用凭证"
+        description="长连接收消息和发送回复都使用同一组飞书自建应用凭证。"
       >
         <div className="grid gap-4 md:grid-cols-2">
-          <FieldGroup label="回调路径" helper="部署域名由当前环境决定，把完整域名加在路径前填写到飞书开放平台。">
-            <Input readOnly value={webhookPath("feishu", config.tenantId)} />
+          <FieldGroup label="App ID" helper="飞书开放平台自建应用的 App ID。">
+            <Input value={form.appId} onChange={(event) => setForm({ ...form, appId: event.target.value })} />
           </FieldGroup>
-          <FieldGroup label={config.hasVerificationToken ? "Verification Token（已配置）" : "Verification Token"} helper="用于校验飞书事件来源，留空表示保留已保存 token。">
-            <Input type="password" value={form.verificationToken} onChange={(event) => setForm({ ...form, verificationToken: event.target.value })} />
-          </FieldGroup>
-          <FieldGroup label="飞书 Tenant Key" helper="可选。填写后可通过飞书 tenant_key 映射到当前租户。">
-            <Input value={form.externalTenantId} onChange={(event) => setForm({ ...form, externalTenantId: event.target.value })} />
+          <FieldGroup label={config.hasAppCredentials ? "App Secret（已配置）" : "App Secret"} helper={maskedSecret(config) ?? "保存后只显示脱敏值，连接时需要重新输入完整密钥。"}>
+            <Input type="password" value={form.appSecret} onChange={(event) => setForm({ ...form, appSecret: event.target.value })} placeholder={maskedSecret(config) ?? "请输入 App Secret"} />
           </FieldGroup>
         </div>
       </ConfigSection>
 
+      {form.mode === "webhook" ? (
+        <ConfigSection
+          title="2. 给飞书的事件回调入口"
+          description="在飞书开放平台事件订阅中填写这个入口，并订阅 im.message.receive_v1。当前 MVP 先支持未加密事件。"
+        >
+          <div className="grid gap-4 md:grid-cols-2">
+            <FieldGroup label="回调路径" helper="部署域名由当前环境决定，把完整域名加在路径前填写到飞书开放平台。">
+              <Input readOnly value={webhookPath("feishu", config.tenantId)} />
+            </FieldGroup>
+            <FieldGroup label={config.hasVerificationToken ? "Verification Token（已配置）" : "Verification Token"} helper="用于校验飞书事件来源，留空表示保留已保存 token。">
+              <Input type="password" value={form.verificationToken} onChange={(event) => setForm({ ...form, verificationToken: event.target.value })} />
+            </FieldGroup>
+            <FieldGroup label="飞书 Tenant Key" helper="可选。填写后可通过飞书 tenant_key 映射到当前租户。">
+              <Input value={form.externalTenantId} onChange={(event) => setForm({ ...form, externalTenantId: event.target.value })} />
+            </FieldGroup>
+          </div>
+        </ConfigSection>
+      ) : (
+        <ConfigSection
+          title="2. 飞书长连接"
+          description="服务端启动后会读取 active 配置并连接飞书 WebSocket，收到 im.message.receive_v1 后进入现有消息队列。"
+        >
+          <div className="grid gap-4 md:grid-cols-2">
+            <StatusItem label="连接状态" value={wsStatus.data?.connected ? "已连接" : "未连接"} />
+            <StatusItem label="最后连接时间" value={wsStatus.data?.lastConnectedAt ?? "-"} />
+            <StatusItem label="最后事件时间" value={wsStatus.data?.lastEventAt ?? "-"} />
+            <StatusItem label="最后错误" value={wsStatus.data?.lastError ?? "-"} />
+          </div>
+          {wsStatus.error ? <p className="mt-3 text-sm text-destructive">{wsStatus.error.message}</p> : null}
+          {wsAction.error ? <p className="mt-3 text-sm text-destructive">{wsAction.error.message}</p> : null}
+          {wsAction.result ? (
+            <p className={wsAction.result.connected ? "mt-3 text-sm text-emerald-600" : "mt-3 text-sm text-destructive"}>
+              {wsAction.result.message ?? (wsAction.result.connected ? "飞书长连接已连接。" : "飞书长连接未连接。")}
+            </p>
+          ) : null}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button onClick={connectWs} disabled={wsAction.submitting || wsStatus.data?.connected === true}>
+              {wsAction.submitting ? "处理中..." : "连接"}
+            </Button>
+            <Button onClick={disconnectWs} disabled={wsAction.submitting || wsStatus.data?.connected !== true}>
+              断开
+            </Button>
+          </div>
+        </ConfigSection>
+      )}
+
       <ConfigSection
-        title="2. 本系统发送消息到飞书"
+        title="3. 本系统发送消息到飞书"
         description="AI 生成回复后，本系统会先获取 tenant_access_token，再按 chat_id 调用飞书消息发送 API。"
       >
         <div className="grid gap-4 md:grid-cols-2">
-          <FieldGroup label="App ID" helper="飞书自建应用的 App ID。">
-            <Input value={form.appId} onChange={(event) => setForm({ ...form, appId: event.target.value })} />
+          {form.apiBaseUrl ? (
+            <FieldGroup label="飞书 API 地址" helper="默认使用飞书开放平台，私有化环境才需要修改。">
+              <Input value={form.apiBaseUrl} onChange={(event) => setForm({ ...form, apiBaseUrl: event.target.value })} />
+            </FieldGroup>
+          ) : null}
+          <FieldGroup label="接收 ID 类型" helper="收到消息后原路回复优先选 chat_id；主动发给个人可选 open_id。">
+            <select value={form.receiveIdType} onChange={(event) => setForm({ ...form, receiveIdType: event.target.value })} className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm">
+              <option value="chat_id">会话 / 群组（chat_id）</option>
+              <option value="open_id">用户（open_id）</option>
+              <option value="user_id">用户（user_id）</option>
+              <option value="union_id">用户（union_id）</option>
+              <option value="email">邮箱（email）</option>
+            </select>
           </FieldGroup>
-          <FieldGroup label={config.hasAppCredentials ? "App Secret（已配置）" : "App Secret"} helper="留空表示保留已保存密钥。">
-            <Input type="password" value={form.appSecret} onChange={(event) => setForm({ ...form, appSecret: event.target.value })} />
+          <FieldGroup label="测试接收 ID" helper={feishuReceiveIdHelper(form.receiveIdType)}>
+            <Input value={sendTest.receiveId} onChange={(event) => setSendTest({ ...sendTest, receiveId: event.target.value })} placeholder={feishuReceiveIdPlaceholder(form.receiveIdType)} />
           </FieldGroup>
-          <FieldGroup label="飞书 API 地址" helper="默认 https://open.feishu.cn，私有化环境才需要修改。">
-            <Input value={form.apiBaseUrl} onChange={(event) => setForm({ ...form, apiBaseUrl: event.target.value })} placeholder="https://open.feishu.cn" />
-          </FieldGroup>
-          <FieldGroup label="接收 ID 类型" helper="当前入站消息会使用 chat_id 回复原会话。">
-            <Input value={form.receiveIdType} onChange={(event) => setForm({ ...form, receiveIdType: event.target.value })} placeholder="chat_id" />
+          <FieldGroup label="测试内容">
+            <Input value={sendTest.content} onChange={(event) => setSendTest({ ...sendTest, content: event.target.value })} />
           </FieldGroup>
         </div>
+        {sendTestMutation.error ? <p className="mt-3 text-sm text-destructive">{sendTestMutation.error.message}</p> : null}
+        {sendTestMutation.result ? <p className="mt-3 text-sm text-emerald-600">测试消息已发送。</p> : null}
+        <Button className="mt-4" onClick={testFeishuSend} disabled={sendTestMutation.submitting || sendTest.receiveId.trim().length === 0}>
+          {sendTestMutation.submitting ? "正在发送..." : "测试发送"}
+        </Button>
       </ConfigSection>
-      <div className="flex flex-col gap-2 text-sm text-muted-foreground md:flex-row md:items-center">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={form.clearVerificationToken} onChange={(event) => setForm({ ...form, clearVerificationToken: event.target.checked })} /> 清除 Verification Token</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={form.clearAppCredentials} onChange={(event) => setForm({ ...form, clearAppCredentials: event.target.checked })} /> 清除 App 凭证</label>
-      </div>
       {mutation.error ? <p className="text-sm text-destructive">{mutation.error.message}</p> : null}
       <Button variant="primary" onClick={save} disabled={mutation.submitting}>保存飞书配置</Button>
     </Card>
@@ -461,21 +558,61 @@ function ConfigSection({ title, description, children }: { title: string; descri
   );
 }
 
+type FeishuReceiveIdType = "chat_id" | "open_id" | "user_id" | "union_id" | "email";
+
+function feishuReceiveIdType(value: string): FeishuReceiveIdType {
+  return ["chat_id", "open_id", "user_id", "union_id", "email"].includes(value) ? value as FeishuReceiveIdType : "chat_id";
+}
+
+function feishuReceiveIdHelper(value: string): string {
+  switch (feishuReceiveIdType(value)) {
+    case "open_id": return "填写日志里的 openId，通常是 ou_xxx。";
+    case "user_id": return "填写飞书通讯录 user_id，需要应用具备相关通讯录权限。";
+    case "union_id": return "填写日志或开放平台接口里的 unionId，通常是 on_xxx。";
+    case "email": return "填写用户邮箱，需确认当前飞书发送接口和权限支持。";
+    default: return "填写日志里的 chatId，通常是 oc_xxx。";
+  }
+}
+
+function feishuReceiveIdPlaceholder(value: string): string {
+  switch (feishuReceiveIdType(value)) {
+    case "open_id": return "ou_xxx";
+    case "user_id": return "user_xxx";
+    case "union_id": return "on_xxx";
+    case "email": return "name@example.com";
+    default: return "oc_xxx";
+  }
+}
+
+function maskedConfigValue(config: ChannelConfig, key: string): string | undefined {
+  const value = config.config[key];
+  return typeof value === "string" ? `已保存：${value}` : undefined;
+}
+
+function maskedSecret(config: ChannelConfig): string | undefined {
+  return maskedConfigValue(config, "appSecretMasked");
+}
+
+function StatusItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-border bg-background px-3 py-2">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-1 break-all text-sm font-medium">{value}</div>
+    </div>
+  );
+}
+
 function webhookPath(channel: string, tenantId: string): string {
   return `/api/channels/${channel}/${tenantId}/webhook`;
 }
 
 function libredeskFormFromConfig(config: ChannelConfig): LibredeskForm {
   return {
-    externalTenantId: config.externalTenantId ?? "",
-    inboxId: config.inboxId ?? "",
     status: config.status === "active" ? "active" : "inactive",
-    webhookSecret: "",
-    clearWebhookSecret: false,
+    webhookSecret: typeof config.config.webhookSecretMasked === "string" ? config.config.webhookSecretMasked : "",
     apiBaseUrl: typeof config.config.apiBaseUrl === "string" ? config.config.apiBaseUrl : "",
-    apiKey: "",
-    apiSecret: "",
-    clearApiCredentials: false,
+    apiKey: typeof config.config.apiKeyMasked === "string" ? config.config.apiKeyMasked : "",
+    apiSecret: typeof config.config.apiSecretMasked === "string" ? config.config.apiSecretMasked : "",
     sendTimeoutMs: typeof config.config.sendTimeoutMs === "number" ? config.config.sendTimeoutMs : 10_000
   };
 }
@@ -484,10 +621,11 @@ function feishuFormFromConfig(config: ChannelConfig): FeishuForm {
   return {
     externalTenantId: config.externalTenantId ?? "",
     status: config.status === "active" ? "active" : "inactive",
+    mode: config.config.mode === "websocket" ? "websocket" : "webhook",
     verificationToken: "",
     clearVerificationToken: false,
     appId: typeof config.config.appId === "string" ? config.config.appId : "",
-    appSecret: "",
+    appSecret: typeof config.config.appSecretMasked === "string" ? config.config.appSecretMasked : "",
     clearAppCredentials: false,
     apiBaseUrl: typeof config.config.apiBaseUrl === "string" ? config.config.apiBaseUrl : "",
     receiveIdType: typeof config.config.receiveIdType === "string" ? config.config.receiveIdType : "chat_id",

@@ -37,9 +37,9 @@ const feishuEventSchema = z.object({
   event: z.object({
     sender: z.object({
       sender_id: z.object({
-        open_id: z.string().min(1).optional(),
-        user_id: z.string().min(1).optional(),
-        union_id: z.string().min(1).optional()
+        open_id: z.string().min(1).nullable().optional(),
+        user_id: z.string().min(1).nullable().optional(),
+        union_id: z.string().min(1).nullable().optional()
       }),
       sender_type: z.string(),
       tenant_key: z.string().optional()
@@ -166,26 +166,95 @@ export class FeishuAdapter implements ChannelAdapter {
   public async normalize(tenantId: string, payload: unknown): Promise<NormalizedIncomingMessage[]> {
     const parsed = feishuEventSchema.safeParse(payload);
 
-    if (!parsed.success || parsed.data.header.event_type !== "im.message.receive_v1") {
+    if (!parsed.success) {
+      console.log("[FeishuAdapter] normalize skipped", { tenantId, reason: "invalid_payload" });
       return [];
     }
 
-    if (parsed.data.event.sender.sender_type !== "user" || parsed.data.event.message.message_type !== "text") {
-      return [];
-    }
-
-    const text = this.parseText(parsed.data.event.message.content, parsed.data.event.message.mentions);
-
-    if (text.length === 0) {
+    if (parsed.data.header.event_type !== "im.message.receive_v1") {
+      console.log("[FeishuAdapter] normalize skipped", {
+        tenantId,
+        reason: "unsupported_event_type",
+        eventType: parsed.data.header.event_type,
+        eventId: parsed.data.header.event_id
+      });
       return [];
     }
 
     const senderId = parsed.data.event.sender.sender_id;
-    const userId = senderId.open_id ?? senderId.user_id ?? senderId.union_id;
+    const message = parsed.data.event.message;
 
-    if (userId === undefined) {
+    if (parsed.data.event.sender.sender_type !== "user") {
+      console.log("[FeishuAdapter] normalize skipped", {
+        tenantId,
+        reason: "non_user_sender",
+        senderType: parsed.data.event.sender.sender_type,
+        eventId: parsed.data.header.event_id,
+        messageId: message.message_id,
+        chatId: message.chat_id,
+        openId: senderId.open_id,
+        userId: senderId.user_id,
+        unionId: senderId.union_id
+      });
       return [];
     }
+
+    if (message.message_type !== "text") {
+      console.log("[FeishuAdapter] normalize skipped", {
+        tenantId,
+        reason: "non_text_message",
+        messageType: message.message_type,
+        eventId: parsed.data.header.event_id,
+        messageId: message.message_id,
+        chatId: message.chat_id,
+        openId: senderId.open_id,
+        userId: senderId.user_id,
+        unionId: senderId.union_id
+      });
+      return [];
+    }
+
+    const text = this.parseText(message.content, message.mentions);
+
+    if (text.length === 0) {
+      console.log("[FeishuAdapter] normalize skipped", {
+        tenantId,
+        reason: "empty_text",
+        eventId: parsed.data.header.event_id,
+        messageId: message.message_id,
+        chatId: message.chat_id,
+        openId: senderId.open_id,
+        userId: senderId.user_id,
+        unionId: senderId.union_id,
+        contentPreview: message.content.slice(0, 200)
+      });
+      return [];
+    }
+
+    const userId = senderId.open_id ?? senderId.user_id ?? senderId.union_id;
+
+    if (userId == null) {
+      console.log("[FeishuAdapter] normalize skipped", {
+        tenantId,
+        reason: "missing_sender_id",
+        eventId: parsed.data.header.event_id,
+        messageId: message.message_id,
+        chatId: message.chat_id
+      });
+      return [];
+    }
+
+    console.log("[FeishuAdapter] normalized incoming ids", {
+      tenantId,
+      eventId: parsed.data.header.event_id,
+      messageId: parsed.data.event.message.message_id,
+      chatId: parsed.data.event.message.chat_id,
+      chatType: parsed.data.event.message.chat_type,
+      openId: senderId.open_id,
+      userId: senderId.user_id,
+      unionId: senderId.union_id,
+      selectedUserId: userId
+    });
 
     return [{
       tenantId,

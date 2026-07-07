@@ -9,6 +9,7 @@ import type { AppDatabase } from "./db/drizzle.js";
 import type { ProductImportJobQueue } from "./products/import/product-import-queue.js";
 import type { IncomingMessageQueue } from "./queue/message-queue.js";
 import type { RuntimeService } from "./runtime/runtime.service.js";
+import type { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
 
 type CreateAppOptions = {
   channels?: ChannelRegistry;
@@ -17,6 +18,7 @@ type CreateAppOptions = {
     db: AppDatabase;
     redisUrl: string;
     productImportQueue?: ProductImportJobQueue;
+    feishuWsStatusProvider?: FeishuWsClientManager;
   };
 };
 
@@ -30,7 +32,14 @@ export async function createApp(runtime: RuntimeService, options: CreateAppOptio
 
   if (options.admin !== undefined) {
     await registerAdminRoutes(app, { ...options.admin, runtime });
-    await registerChannelAdminRoutes(app, { db: options.admin.db });
+    const channelAdminOptions = options.admin.feishuWsStatusProvider === undefined
+      ? { db: options.admin.db }
+      : {
+        db: options.admin.db,
+        feishuWsStatusProvider: options.admin.feishuWsStatusProvider,
+        feishuWsVerifier: options.admin.feishuWsStatusProvider
+      };
+    await registerChannelAdminRoutes(app, channelAdminOptions);
     const productAdminOptions = options.admin.productImportQueue === undefined
       ? { db: options.admin.db }
       : { db: options.admin.db, productImportQueue: options.admin.productImportQueue };

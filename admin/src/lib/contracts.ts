@@ -613,6 +613,45 @@ export const channelConfigSchema = z.object({
   updatedAt: z.string().nullable()
 });
 
+export const feishuWsStatusSchema = z.object({
+  tenantId: z.string(),
+  appId: z.string().optional(),
+  mode: z.enum(["webhook", "websocket"]),
+  connected: z.boolean(),
+  startedAt: z.string().optional(),
+  lastConnectedAt: z.string().optional(),
+  lastEventAt: z.string().optional(),
+  lastError: z.string().optional()
+});
+
+export const feishuWsVerifyInputSchema = z.object({
+  status: z.enum(["active", "inactive"]),
+  mode: z.enum(["webhook", "websocket"]),
+  appId: z.string().optional(),
+  appSecret: z.string().optional(),
+  apiBaseUrl: z.string().optional()
+});
+
+export const feishuWsVerifyResultSchema = z.object({
+  tenantId: z.string(),
+  mode: z.enum(["webhook", "websocket"]),
+  connected: z.boolean(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+  appId: z.string().optional(),
+  domain: z.string().optional(),
+  sdkState: z.string().optional(),
+  lastConnectedAt: z.string().optional()
+});
+
+export const feishuSendTestInputSchema = z.object({
+  receiveId: z.string().min(1),
+  receiveIdType: z.enum(["chat_id", "open_id", "user_id", "union_id", "email"]),
+  content: z.string().min(1)
+});
+
+export const feishuSendTestResultSchema = z.object({ ok: z.boolean() });
+
 export const channelSaveInputSchema = z.object({
   channel: channelTypeSchema,
   externalTenantId: z.string().min(1).nullable().optional(),
@@ -640,6 +679,7 @@ export const channelSaveInputSchema = z.object({
     openKfId: z.string().optional(),
     receiveIdType: z.string().optional(),
     sendTimeoutMs: z.number().int().positive().optional(),
+    mode: z.enum(["webhook", "websocket"]).optional(),
     extra: z.record(z.unknown()).default({})
   })
 });
@@ -647,3 +687,7 @@ export const channelSaveInputSchema = z.object({
 export type ChannelCapability = z.infer<typeof channelCapabilitySchema>;
 export type ChannelConfig = z.infer<typeof channelConfigSchema>;
 export type ChannelSaveInput = z.infer<typeof channelSaveInputSchema>;
+export type FeishuWsStatus = z.infer<typeof feishuWsStatusSchema>;
+export type FeishuWsVerifyInput = z.infer<typeof feishuWsVerifyInputSchema>;
+export type FeishuWsVerifyResult = z.infer<typeof feishuWsVerifyResultSchema>;
+export type FeishuSendTestInput = z.infer<typeof feishuSendTestInputSchema>;

@@ -58,6 +58,8 @@
 
   html {
     color-scheme: light;
+    overflow-y: scroll;
+    scrollbar-gutter: stable both-edges;
   }
 
   body {
