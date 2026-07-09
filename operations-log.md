@@ -277,3 +277,5 @@
 | 2026-07-07 15:29 CST | 验证 Docker 打包配置 | `pnpm run build:server`、`pnpm --filter convo-admin build`、`docker build --target api-runtime/admin-static/init-runtime`、API 镜像文件冒烟、Nginx 配置检查、`pnpm run test:run`、`git diff --check` 均通过；当前环境缺少 `docker compose`/`podman-compose` 插件，未能执行 Compose 启动验证。 |
 | 2026-07-07 16:55 CST | 迁移 Podman 容器存储目录 | 已确认当前 `docker` 为 Podman 兼容层，将 `graphroot` 从 `/var/lib/containers/storage` 迁移到 `/home/containers/storage`；已备份 `/etc/containers/storage.conf` 和新目录 `db.sql`，镜像列表与容器运行冒烟验证通过，旧目录暂未删除。 |
 | 2026-07-07 17:22 CST | 删除旧 Podman 存储目录 | 已卸载 `/var/lib/containers/storage` 下残留 overlay 挂载点并删除旧目录；`podman info`、`podman images`、`podman run --rm localhost/convo-admin:local nginx -t` 均通过，根分区可用空间恢复到约 20G。 |
+| 2026-07-08 00:30 CST | 新增远程部署 Compose 配置 | 已新增 `docker-compose.remote.yml` 和 `.env.remote.example`，用于远程已有 PostgreSQL/Redis 的部署场景；远程只运行 API、Admin、db-init 和 admin-seed，不再创建数据库与 Redis 容器。 |
+| 2026-07-08 23:02 CST | 修复远程 Compose 外部网络接入 | 已为 `docker-compose.remote.yml` 增加 `CONVO_NETWORK` 外部网络配置，默认接入 `docker_default`，使 API/Admin/init 容器可解析远程已有 Redis 服务名 `redis`，同时保留 Admin Nginx 到 `api:3000` 的服务名访问。 |

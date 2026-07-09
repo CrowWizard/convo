@@ -1,0 +1,68 @@
+services:
+  api:
+    image: ${CONVO_API_IMAGE:-convo-api:local}
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      PRODUCT_CATALOG_DRIVER: ${PRODUCT_CATALOG_DRIVER:-postgres}
+      FLOW_DIRECTORY: ${FLOW_DIRECTORY:-flows}
+      INTENTO_MODEL: ${INTENTO_MODEL:-}
+      INTENTO_BASE_URL: ${INTENTO_BASE_URL:-}
+      INTENTO_API_KEY: ${INTENTO_API_KEY:-}
+      CUSTOMER_CHAT_MODEL: ${CUSTOMER_CHAT_MODEL:-}
+      CUSTOMER_CHAT_BASE_URL: ${CUSTOMER_CHAT_BASE_URL:-}
+      CUSTOMER_CHAT_API_KEY: ${CUSTOMER_CHAT_API_KEY:-}
+      CUSTOMER_CHAT_AGENT_NAME: ${CUSTOMER_CHAT_AGENT_NAME:-客服 010}
+      CUSTOMER_CHAT_TIMEOUT_MS: ${CUSTOMER_CHAT_TIMEOUT_MS:-10000}
+      ITEM_SCRAPE_USER_DATA_DIR: ${ITEM_SCRAPE_USER_DATA_DIR:-}
+      ITEM_SCRAPE_HEADLESS: ${ITEM_SCRAPE_HEADLESS:-true}
+      ITEM_SCRAPE_TIMEOUT_MS: ${ITEM_SCRAPE_TIMEOUT_MS:-30000}
+      ITEM_CLEANER_MODEL: ${ITEM_CLEANER_MODEL:-}
+      ITEM_CLEANER_BASE_URL: ${ITEM_CLEANER_BASE_URL:-}
+      ITEM_CLEANER_API_KEY: ${ITEM_CLEANER_API_KEY:-}
+      ITEM_CLEANER_TIMEOUT_MS: ${ITEM_CLEANER_TIMEOUT_MS:-15000}
+    ports:
+      - "${API_BIND:-127.0.0.1:3000}:3000"
+    networks:
+      convo-external:
+        aliases:
+          - api
+
+  admin:
+    image: ${CONVO_ADMIN_IMAGE:-convo-admin:local}
+    restart: unless-stopped
+    ports:
+      - "${ADMIN_BIND:-0.0.0.0:8080}:80"
+    depends_on:
+      - api
+    networks:
+      - convo-external
+
+  db-init:
+    profiles: ["init"]
+    image: ${CONVO_INIT_IMAGE:-convo-init:local}
+    command: ["node", "dist/src/db/create-tables.js"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+    networks:
+      - convo-external
+
+  admin-seed:
+    profiles: ["seed"]
+    image: ${CONVO_INIT_IMAGE:-convo-init:local}
+    command: ["node", "dist/etc/admin-seed.js"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL is required}
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?ADMIN_BOOTSTRAP_EMAIL is required}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:?ADMIN_BOOTSTRAP_PASSWORD is required}
+    networks:
+      - convo-external
+
+networks:
+  convo-external:
+    name: ${CONVO_NETWORK:-docker_default}
+    external: true
