@@ -11,6 +11,10 @@ type HttpToolRuntimeConfig = {
   replyField?: string | undefined;
 };
 
+export type TenantHttpToolRuntimeValidation =
+  | { valid: true }
+  | { valid: false; code: string; message: string };
+
 export async function executeHttpTenantTool(
   tool: TenantToolDefinition,
   input: Record<string, unknown>,
@@ -52,6 +56,36 @@ export async function executeHttpTenantTool(
   }
 }
 
+export function validateHttpTenantToolRuntimeConfig(tool: TenantToolDefinition): TenantHttpToolRuntimeValidation {
+  const runtime = toRecord(tool.inputSchema.runtime);
+
+  if (runtime.type !== "http") {
+    return invalid("tenant_tool_not_http", `租户工具不是 HTTP 运行时：${tool.name}`);
+  }
+
+  const endpoint = typeof runtime.endpoint === "string" ? runtime.endpoint : "";
+
+  if (endpoint.length === 0) {
+    return invalid("tenant_http_endpoint_missing", `租户 HTTP 工具缺少 endpoint：${tool.name}`);
+  }
+
+  try {
+    const url = new URL(endpoint.replaceAll("{tenantId}", encodeURIComponent(tool.tenantId)));
+
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return invalid("tenant_http_endpoint_invalid_protocol", `租户 HTTP 工具 endpoint 协议无效：${tool.name}`);
+    }
+
+    if (url.hostname.length === 0) {
+      return invalid("tenant_http_endpoint_missing_host", `租户 HTTP 工具 endpoint 缺少 host：${tool.name}`);
+    }
+  } catch {
+    return invalid("tenant_http_endpoint_invalid", `租户 HTTP 工具 endpoint 无效：${tool.name}`);
+  }
+
+  return { valid: true };
+}
+
 function parseRuntimeConfig(tool: TenantToolDefinition): HttpToolRuntimeConfig {
   const runtime = toRecord(tool.inputSchema.runtime);
   if (runtime.type !== "http") {
@@ -72,6 +106,10 @@ function parseRuntimeConfig(tool: TenantToolDefinition): HttpToolRuntimeConfig {
     bodyMapping: isRecord(runtime.bodyMapping) ? runtime.bodyMapping : undefined,
     replyField: typeof runtime.replyField === "string" ? runtime.replyField : undefined,
   };
+}
+
+function invalid(code: string, message: string): TenantHttpToolRuntimeValidation {
+  return { valid: false, code, message };
 }
 
 function validateInput(tool: TenantToolDefinition, input: Record<string, unknown>): void {

@@ -6,9 +6,13 @@ export type ConversationEventType =
   | "flow_interrupted"
   | "flow_resumed"
   | "slot_updated"
+  | "state_updated"
   | "state_transition"
   | "tool_called"
+  | "tool_denied"
   | "tool_completed"
+  | "tool_failed"
+  | "policy_decided"
   | "flow_completed";
 
 export type ConversationEvent = {

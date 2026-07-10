@@ -17,6 +17,7 @@ import { RedisSessionStore } from "../storage/redis/session-store.js";
 import { createBuiltInTools } from "../tools/built-in-tools.js";
 import { createProductTools } from "../tools/product-tools.js";
 import { PostgresTenantToolStore } from "../tools/tenant-tool-store.js";
+import { DefaultToolPolicy } from "../tools/tool-policy.js";
 import { ToolExecutor, type ToolOutputMapping } from "../tools/tool-executor.js";
 import { ToolRegistry } from "../tools/tool-registry.js";
 import type { AppEnv } from "../config/env.js";
@@ -52,6 +53,7 @@ export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<R
   const slots = new SlotManager();
   const customerChat = createCustomerChatProvider(env);
   const agent = new DefaultAgentRuntime(tenantRuntime, slots, customerChat);
+  const tools = new ToolExecutor(toolRegistry, outputMappings, new PostgresTenantToolStore(db.db));
 
   return new RuntimeService({
     sessions: new RedisSessionStore(redis),
@@ -63,7 +65,8 @@ export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<R
     stack: new FlowStackManager(),
     slots,
     knowledge,
-    tools: new ToolExecutor(toolRegistry, outputMappings, new PostgresTenantToolStore(db.db)),
+    tools,
+    toolPolicy: new DefaultToolPolicy(tools),
     agent,
     tenantRuntime
   });

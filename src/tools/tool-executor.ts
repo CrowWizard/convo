@@ -32,9 +32,19 @@ export class ToolExecutor {
     const result = await tool.execute(parsed, context);
     context.temp.toolResults[toolName] = result;
 
-    this.applyOutputMappings(toolName, result, context);
+    if (!isToolFailureResult(result)) {
+      this.applyOutputMappings(toolName, result, context);
+    }
 
     return result;
+  }
+
+  public hasRegisteredTool(toolName: string): boolean {
+    return this.registry.get(toolName) !== undefined;
+  }
+
+  public async getActiveTenantTool(tenantId: string, toolName: string): Promise<Awaited<ReturnType<TenantToolStore["getActiveTool"]>>> {
+    return this.tenantTools?.getActiveTool(tenantId, toolName);
   }
 
   private omitNullish(input: Record<string, unknown>): Record<string, unknown> {
@@ -46,7 +56,7 @@ export class ToolExecutor {
     input: Record<string, unknown>,
     context: RuntimeContext
   ): Promise<unknown> {
-    const tool = await this.tenantTools?.getActiveTool(context.session.tenantId, toolName);
+    const tool = await this.getActiveTenantTool(context.session.tenantId, toolName);
 
     if (tool === undefined) {
       throw new Error(`Unknown tool: ${toolName}`);
@@ -54,7 +64,11 @@ export class ToolExecutor {
 
     const result = await executeHttpTenantTool(tool, this.omitNullish(input), context);
     context.temp.toolResults[toolName] = result;
-    this.applyOutputMappings(toolName, result, context);
+
+    if (!isToolFailureResult(result)) {
+      this.applyOutputMappings(toolName, result, context);
+    }
+
     return result;
   }
 
@@ -77,4 +91,10 @@ export class ToolExecutor {
       context.session.slots[slotName] = value;
     }
   }
+}
+
+function isToolFailureResult(result: unknown): boolean {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return false;
+  const record = result as Record<string, unknown>;
+  return record.success === false || typeof record.error === "string" && record.success !== true;
 }

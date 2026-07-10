@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { createTestRuntime, message, testIntentDefinition } from "./helpers.js";
 import { DefaultAgentRuntime } from "../src/agent/default-agent-runtime.js";
 import { FsmEngine } from "../src/fsm/fsm-engine.js";
@@ -14,11 +15,14 @@ import { InMemorySessionStore } from "../src/storage/redis/session-store.js";
 import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
 import { ToolExecutor } from "../src/tools/tool-executor.js";
 import { ToolRegistry } from "../src/tools/tool-registry.js";
+import type { TenantToolStore } from "../src/tools/tenant-tool-store.js";
 import { RuntimeService } from "../src/runtime/runtime.service.js";
 import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-runtime-config.js";
 import type { AgentRuntime } from "../src/agent/agent-runtime.js";
 import type { IntentRecognitionAdapter } from "../src/intent/intent-recognition-adapter.js";
 import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
+import { InMemoryProductCatalog } from "../src/catalog/in-memory-product-catalog.js";
+import { createProductTools } from "../src/tools/product-tools.js";
 
 describe("RuntimeService", () => {
   it("recognizes intent and prompts for missing slot", async () => {
@@ -167,6 +171,144 @@ describe("RuntimeService", () => {
     expect(result.reply).not.toContain("顺便问下老板贵姓？");
   });
 
+  it("collects customer last name only when tenant setting enables it and records state update", async () => {
+    const { runtime, sessions, store, events } = createTenantRuntime();
+    store.tenants.set("tenant-a", {
+      id: "tenant-a",
+      name: "租户 A",
+      status: "active",
+      settings: { brand: "A", collectCustomerLastName: true }
+    });
+
+    const result = await runtime.handleMessage(message("免贵姓王", { tenantId: "tenant-a" }));
+    const session = await sessions.loadSession("tenant-a", "session-1");
+
+    expect(result.reply).toBe("王总，后面我就这样称呼您。");
+    expect(session?.slots.customer_last_name).toBe("王");
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "state_updated",
+        payload: expect.objectContaining({
+          changes: expect.arrayContaining([expect.objectContaining({ path: "session.slots.customer_last_name" })])
+        })
+      }),
+      expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({ action: "answer_directly", primaryDecisionType: "collect_customer_last_name" })
+      })
+    ]));
+  });
+
+  it("denies unknown flow tools without rejecting the message", async () => {
+    const { runtime, events } = createRuntimeForSingleFlow(toolFlow("missingTool"));
+
+    await expect(runtime.handleMessage(message("开始"))).resolves.toMatchObject({
+      reply: expect.stringContaining("暂时无法处理")
+    });
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "tool_denied", payload: expect.objectContaining({ toolName: "missingTool" }) })
+    ]));
+    expect(events.events.some((event) => event.type === "tool_called")).toBe(false);
+  });
+
+  it("isolates registered tool execution errors and records tool failure", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "throwingTool",
+      description: "测试失败工具",
+      schema: z.object({}),
+      execute: async () => {
+        throw new Error("boom Authorization: secret-token");
+      }
+    });
+    const { runtime, events } = createRuntimeForSingleFlow(toolFlow("throwingTool"), new ToolExecutor(registry));
+
+    await expect(runtime.handleMessage(message("开始"))).resolves.toMatchObject({
+      reply: expect.stringContaining("暂时无法处理")
+    });
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "tool_failed",
+        payload: expect.objectContaining({
+          toolName: "throwingTool",
+          error: "tool_execution_error",
+          message: expect.not.stringContaining("secret-token")
+        })
+      })
+    ]));
+  });
+
+  it("denies invalid tenant HTTP tool runtime config without executing it", async () => {
+    const tenantTools: TenantToolStore = {
+      getActiveTool: async (tenantId, name) => ({
+        tenantId,
+        name,
+        description: "无效 HTTP 工具",
+        inputSchema: {
+          runtime: { type: "http", endpoint: "" }
+        }
+      })
+    };
+    const tools = new ToolExecutor(new ToolRegistry(), [], tenantTools);
+    const { runtime, events } = createRuntimeForSingleFlow(toolFlow("badTenantHttpTool"), tools);
+
+    await expect(runtime.handleMessage(message("开始"))).resolves.toMatchObject({
+      reply: expect.stringContaining("暂时无法处理")
+    });
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "tool_denied",
+        payload: expect.objectContaining({ toolName: "badTenantHttpTool", code: "tenant_http_endpoint_missing" })
+      })
+    ]));
+  });
+
+  it("records tool results in state and emits after-tool policy decision for legacy tool replies", async () => {
+    const registry = new ToolRegistry();
+    for (const tool of createProductTools(new InMemoryProductCatalog([{
+      id: "claude-test",
+      tenantId: "tenant-1",
+      category: "ai_api",
+      name: "Claude 测试通道",
+      spec: "claude",
+      description: "Claude 测试商品",
+      price: "0.4",
+      stock: "充足",
+      status: "active",
+      attributes: {}
+    }]))) {
+      registry.register(tool);
+    }
+    const tools = new ToolExecutor(registry, [{
+      toolName: "searchProducts",
+      fieldToSlot: { matchType: "match_type", results: "matched_products" }
+    }]);
+    const { runtime, events } = createRuntimeForSingleFlow(productToolFlow(), tools);
+
+    const result = await runtime.handleMessage(message("Claude 有么"));
+    const state = result.state as { toolResults: Record<string, unknown> };
+
+    expect(result.reply).toContain("Claude 测试通道");
+    expect(state.toolResults.formatProductReply).toMatchObject({ reply: expect.stringContaining("Claude 测试通道") });
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "state_updated",
+        payload: expect.objectContaining({
+          changes: expect.arrayContaining([expect.objectContaining({ path: "temp.toolResults.searchProducts" })])
+        })
+      }),
+      expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({
+          stage: "after_tool",
+          toolName: "formatProductReply",
+          usedToolReply: true,
+          legacyToolReplyUsed: true
+        })
+      })
+    ]));
+  });
+
   it("keeps service test context after collecting title, address, place type and area", async () => {
     const { runtime, sessions } = createServiceRuntime();
 
@@ -310,9 +452,88 @@ describe("RuntimeService", () => {
   });
 });
 
+function createRuntimeForSingleFlow(flow: FlowDefinition, tools = new ToolExecutor(new ToolRegistry())): {
+  runtime: RuntimeService;
+  events: InMemoryConversationEventStore;
+} {
+  const flows = new FlowRegistry([flow]);
+  const events = new InMemoryConversationEventStore();
+  const agent: AgentRuntime = {
+    decide: async () => ({
+      decisions: [{ type: "start_flow", flowName: flow.name, intent: flow.intent, confidence: 1 }]
+    })
+  };
+
+  return {
+    runtime: new RuntimeService({
+      sessions: new InMemorySessionStore(),
+      users: new InMemoryUserStore(),
+      events,
+      flowResults: new InMemoryFlowResultStore(),
+      flows,
+      fsm: new FsmEngine(),
+      stack: new FlowStackManager(),
+      slots: new SlotManager(),
+      knowledge: new InMemoryKnowledgeProvider(),
+      tools,
+      agent
+    }),
+    events
+  };
+}
+
+function toolFlow(toolName: string): FlowDefinition {
+  return {
+    name: `${toolName}_flow`,
+    intent: `${toolName}_intent`,
+    initial_state: "call_tool",
+    states: {
+      call_tool: {
+        tool: { name: toolName, input: {} },
+        terminal: false
+      }
+    }
+  };
+}
+
+function productToolFlow(): FlowDefinition {
+  return {
+    name: "product_tool_flow",
+    intent: "query_product",
+    initial_state: "search",
+    states: {
+      search: {
+        tool: { name: "searchProducts", input: { query: "claude" } },
+        next: "check_results",
+        terminal: false
+      },
+      check_results: {
+        slot: "match_type",
+        transitions: { single: "show_product", multiple: "show_product", none: "no_product" },
+        prompt: "正在查询产品信息...",
+        terminal: false
+      },
+      show_product: {
+        tool: { name: "formatProductReply", input: { products: "$slots.matched_products" } },
+        next: "follow_up",
+        terminal: false
+      },
+      no_product: {
+        prompt: "暂无该规格的通道。",
+        terminal: true
+      },
+      follow_up: {
+        prompt: "需要测试额度或直接下单跑量，随时告诉我！",
+        terminal: true
+      }
+    }
+  };
+}
+
 function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } = {}): {
   runtime: RuntimeService;
   sessions: InMemorySessionStore;
+  events: InMemoryConversationEventStore;
   store: InMemoryTenantConfigStore;
 } {
   const store = new InMemoryTenantConfigStore();
@@ -336,6 +557,7 @@ function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } =
   }
 
   const sessions = new InMemorySessionStore();
+  const events = new InMemoryConversationEventStore();
   const slots = new SlotManager();
   const tenantRuntime = new StoreBackedTenantRuntimeConfigResolver(store);
 
@@ -343,7 +565,7 @@ function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } =
     runtime: new RuntimeService({
       sessions,
       users: new InMemoryUserStore(),
-      events: new InMemoryConversationEventStore(),
+      events,
       flowResults: new InMemoryFlowResultStore(),
       flows: new FlowRegistry(),
       fsm: new FsmEngine(),
@@ -355,6 +577,7 @@ function createTenantRuntime(options: { includeVersionedReturnFlow?: boolean } =
       tenantRuntime
     }),
     sessions,
+    events,
     store
   };
 }

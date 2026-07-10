@@ -1123,13 +1123,13 @@ function mapTenantDialogueSettings(row: typeof tenants.$inferSelect) {
   };
 }
 
-function dialogueSettingsFromRecord(settings: Record<string, unknown>) {
+export function dialogueSettingsFromRecord(settings: Record<string, unknown>) {
   return {
     greetingReply: stringSetting(settings.greetingReply, "您好，我是您的专属客服，很高兴为您服务。"),
     identityReplyTemplate: stringSetting(settings.identityReplyTemplate, "我是{{agentName}}"),
     askCustomerLastNamePrompt: stringSetting(settings.askCustomerLastNamePrompt, "顺便问下老板贵姓？"),
     customerTitleSuffix: stringSetting(settings.customerTitleSuffix, "总"),
-    collectCustomerLastName: typeof settings.collectCustomerLastName === "boolean" ? settings.collectCustomerLastName : true
+    collectCustomerLastName: typeof settings.collectCustomerLastName === "boolean" ? settings.collectCustomerLastName : false
   };
 }
 

@@ -11,21 +11,17 @@ import type { FlowResultStore } from "../storage/postgres/flow-result-store.js";
 import type { UserStore } from "../storage/postgres/user-store.js";
 import type { SessionStore } from "../storage/redis/session-store.js";
 import { ToolExecutor } from "../tools/tool-executor.js";
+import { DefaultToolPolicy, type ToolPermissionDecision, type ToolPolicy } from "../tools/tool-policy.js";
 import type { ConversationEventType } from "../types/events.js";
 import type { IncomingMessage } from "../types/message.js";
 import type { RuntimeReply } from "../types/reply.js";
 import { defaultSalesAgentName } from "../agent/customer-chat-provider.js";
 import { createRuntimeContext, createSessionState, type RuntimeContext } from "./runtime-context.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
+import { actionFromAgentDecision, type ConversationAction } from "./conversation-action.js";
+import { StateTracker, type StateToolResultUpdate, type StateUpdateResult } from "./state-tracker.js";
 
-const SERVICE_CONTEXT_SLOTS = [
-  "service_need",
-  "service_address",
-  "place_type",
-  "area_size",
-  "expected_visit_time",
-  "contact_info"
-];
+const SAFE_TOOL_FALLBACK_REPLY = "这个操作暂时无法处理，我先记录下来，稍后让同事帮您确认。";
 
 export type RuntimeServiceDependencies = {
   sessions: SessionStore;
@@ -38,6 +34,8 @@ export type RuntimeServiceDependencies = {
   slots: SlotManager;
   knowledge: KnowledgeProvider;
   tools: ToolExecutor;
+  toolPolicy?: ToolPolicy;
+  stateTracker?: StateTracker;
   agent: AgentRuntime;
   tenantRuntime?: TenantRuntimeConfigResolver;
 };
@@ -52,7 +50,17 @@ export class TenantNotActiveError extends Error {
 }
 
 export class RuntimeService {
-  public constructor(private readonly dependencies: RuntimeServiceDependencies) {}
+  private readonly toolPolicy: ToolPolicy;
+  private readonly stateTracker: StateTracker;
+
+  public constructor(private readonly dependencies: RuntimeServiceDependencies) {
+    this.toolPolicy = dependencies.toolPolicy ?? new DefaultToolPolicy(dependencies.tools);
+    this.stateTracker = dependencies.stateTracker ?? new StateTracker({
+      slots: dependencies.slots,
+      flows: dependencies.flows,
+      tenantRuntime: dependencies.tenantRuntime
+    });
+  }
 
   public async handleMessage(message: IncomingMessage): Promise<RuntimeReply> {
     const tenant = await this.dependencies.tenantRuntime?.getActiveTenant(message.tenantId);
@@ -76,28 +84,37 @@ export class RuntimeService {
     });
 
     const policy = await this.resolveDialoguePolicy(context);
-    const collectedLastName = this.extractCustomerLastName(message.message);
+    const stateUpdate = await this.stateTracker.update(context, policy);
+    await this.recordStateUpdate(context, stateUpdate);
+    const collectedLastName = stateUpdate.collectedLastName;
 
-    if (policy.collectCustomerLastName && collectedLastName !== undefined && context.session.slots.customer_last_name === undefined) {
-      context.session.slots.customer_last_name = collectedLastName;
-      await this.record(context, "slot_updated", { flowName: null, slots: { customer_last_name: collectedLastName } });
+    if (stateUpdate.customerLastNameCollected && stateUpdate.onlyCustomerLastName && collectedLastName !== undefined) {
+      await this.recordPolicyDecision(context, {
+        stage: "before_action",
+        primaryDecisionType: "collect_customer_last_name",
+        action: "answer_directly",
+        activeFlow: this.activeFlowName(context),
+        allowedTools: await this.allowedToolsForContext(context)
+      });
+      await this.dependencies.sessions.saveSession(context.session);
+      const reply = `${collectedLastName}${policy.customerTitleSuffix}，后面我就这样称呼您。`;
+      await this.record(context, "reply_sent", { reply });
 
-      if (this.isOnlyCustomerLastName(message.message, collectedLastName)) {
-        await this.dependencies.sessions.saveSession(context.session);
-        const reply = `${collectedLastName}${policy.customerTitleSuffix}，后面我就这样称呼您。`;
-        await this.record(context, "reply_sent", { reply });
-
-        return {
-          reply,
-          state: this.toPublicState(context)
-        };
-      }
+      return {
+        reply,
+        state: this.toPublicState(context)
+      };
     }
-
-    await this.extractMessageContextSlots(context);
 
     if (this.isIdentityQuestion(message.message)) {
       const reply = this.renderTemplate(policy.identityReplyTemplate, { agentName: policy.agentName });
+      await this.recordPolicyDecision(context, {
+        stage: "before_action",
+        primaryDecisionType: "identity_question",
+        action: "answer_directly",
+        activeFlow: this.activeFlowName(context),
+        allowedTools: await this.allowedToolsForContext(context)
+      });
       await this.dependencies.sessions.saveSession(context.session);
       await this.record(context, "reply_sent", { reply });
 
@@ -108,6 +125,7 @@ export class RuntimeService {
     }
 
     const plan = await this.dependencies.agent.decide(context);
+    await this.recordPlanPolicyDecision(context, plan);
     let reply = await this.executePlan(plan, context);
     reply = this.applyCustomerLastNamePrompt(reply, context, policy, collectedLastName);
     await this.dependencies.sessions.saveSession(context.session);
@@ -165,30 +183,6 @@ export class RuntimeService {
     if (Object.keys(slots).length > 0) {
       await this.record(context, "slot_updated", { flowName, slots });
     }
-  }
-
-  private async extractMessageContextSlots(context: RuntimeContext): Promise<void> {
-    const currentSlot = await this.getCurrentActiveSlot(context);
-    const extracted = await this.extractValidSlots(context.message.message, SERVICE_CONTEXT_SLOTS, currentSlot);
-
-    if (Object.keys(extracted).length === 0) return;
-
-    const activeFlow = context.session.activeFlow;
-
-    if (activeFlow !== undefined) {
-      await this.updateSlots(activeFlow.flowName, extracted, context);
-      return;
-    }
-
-    this.dependencies.slots.mergeSlots(context.session.slots, extracted);
-    await this.record(context, "slot_updated", { flowName: null, slots: extracted });
-  }
-
-  private async getCurrentActiveSlot(context: RuntimeContext): Promise<string | undefined> {
-    const activeFlow = context.session.activeFlow;
-    if (activeFlow === undefined) return undefined;
-    const flow = await this.getFlowDefinition(context.session.tenantId, activeFlow.flowName, activeFlow.flowVersion);
-    return flow?.states[activeFlow.currentState]?.slot;
   }
 
   private async startFlow(decision: Extract<AgentDecision, { type: "start_flow" }>, context: RuntimeContext): Promise<string> {
@@ -366,9 +360,55 @@ export class RuntimeService {
 
   private async executeToolStep(flow: FlowDefinition, context: RuntimeContext, result: Extract<FsmAdvanceResult, { type: "tool" }>): Promise<string | undefined> {
     const input = this.resolveToolInput(result.input, context);
-    await this.record(context, "tool_called", { toolName: result.toolName, input });
-    const toolResult = await this.dependencies.tools.execute(result.toolName, input, context);
+    const permission = await this.resolveToolPermission(result.toolName, input, context);
+
+    if (!permission.allowed) {
+      await this.record(context, "tool_denied", {
+        toolName: result.toolName,
+        reason: permission.reason,
+        code: permission.code,
+        message: permission.message,
+        inputKeys: Object.keys(input)
+      });
+      await this.recordToolPolicyDecision(context, result.toolName, "safe_fallback", false, false);
+      await this.stopToolFlow(flow, context, "tool_denied");
+      return SAFE_TOOL_FALLBACK_REPLY;
+    }
+
+    await this.record(context, "tool_called", { toolName: result.toolName, input, permission: permission.reason });
+
+    let toolResult: unknown;
+
+    try {
+      toolResult = await this.dependencies.tools.execute(result.toolName, input, context);
+    } catch (error) {
+      const failureResult = this.createToolFailureResult(error);
+      await this.recordStateUpdate(context, this.stateTracker.applyToolResults(context, result.toolName, failureResult));
+      await this.record(context, "tool_failed", { toolName: result.toolName, ...failureResult });
+      await this.recordToolPolicyDecision(context, result.toolName, "safe_fallback", false, false);
+      await this.stopToolFlow(flow, context, "tool_failed");
+      return SAFE_TOOL_FALLBACK_REPLY;
+    }
+
+    if (this.isToolFailureResult(toolResult)) {
+      const failureResult = this.sanitizeToolFailureResult(toolResult);
+      await this.recordStateUpdate(context, this.stateTracker.applyToolResults(context, result.toolName, failureResult));
+      await this.record(context, "tool_failed", { toolName: result.toolName, ...failureResult });
+      await this.recordToolPolicyDecision(context, result.toolName, "safe_fallback", false, false);
+      await this.stopToolFlow(flow, context, "tool_failed");
+      return SAFE_TOOL_FALLBACK_REPLY;
+    }
+
     await this.record(context, "tool_completed", { toolName: result.toolName, result: toolResult });
+    await this.recordStateUpdate(context, this.stateTracker.applyToolResults(context, result.toolName, toolResult));
+    const replyDecision = this.checkToolResultForReply(toolResult);
+    await this.recordToolPolicyDecision(
+      context,
+      result.toolName,
+      replyDecision.action,
+      replyDecision.usedToolReply,
+      replyDecision.legacyToolReplyUsed
+    );
 
     if (result.nextState !== undefined) {
       this.dependencies.fsm.moveToState(flow, context.session, result.nextState);
@@ -376,7 +416,7 @@ export class RuntimeService {
       this.dependencies.fsm.complete(flow, context.session);
     }
 
-    return this.extractToolReply(toolResult);
+    return replyDecision.reply;
   }
 
   private extractToolReply(result: unknown): string | undefined {
@@ -385,7 +425,95 @@ export class RuntimeService {
     }
 
     const reply = (result as Record<string, unknown>).reply;
-    return typeof reply === "string" && reply.length > 0 ? reply : undefined;
+    return typeof reply === "string" && reply.trim().length > 0 ? reply.trim() : undefined;
+  }
+
+  private async resolveToolPermission(
+    toolName: string,
+    input: Record<string, unknown>,
+    context: RuntimeContext
+  ): Promise<ToolPermissionDecision> {
+    try {
+      return await this.toolPolicy.canExecute(toolName, input, context);
+    } catch (error) {
+      return {
+        allowed: false,
+        reason: "tool_policy_error",
+        code: "tool_policy_error",
+        message: this.safeErrorMessage(error)
+      };
+    }
+  }
+
+  private checkToolResultForReply(result: unknown): ToolReplyDecision {
+    const reply = this.extractToolReply(result);
+
+    if (reply === undefined) {
+      return { action: "continue_flow", usedToolReply: false, legacyToolReplyUsed: false };
+    }
+
+    if (this.isUnsafeToolReply(reply)) {
+      return {
+        action: "safe_fallback",
+        reply: SAFE_TOOL_FALLBACK_REPLY,
+        usedToolReply: false,
+        legacyToolReplyUsed: false
+      };
+    }
+
+    return {
+      action: "answer_directly",
+      reply,
+      usedToolReply: true,
+      legacyToolReplyUsed: true
+    };
+  }
+
+  private isToolFailureResult(result: unknown): boolean {
+    if (typeof result !== "object" || result === null || Array.isArray(result)) return false;
+    const record = result as Record<string, unknown>;
+    return record.success === false || typeof record.error === "string" && record.success !== true;
+  }
+
+  private createToolFailureResult(error: unknown): SanitizedToolFailureResult {
+    return {
+      success: false,
+      error: "tool_execution_error",
+      message: this.safeErrorMessage(error)
+    };
+  }
+
+  private sanitizeToolFailureResult(result: unknown): SanitizedToolFailureResult {
+    const record = typeof result === "object" && result !== null && !Array.isArray(result)
+      ? result as Record<string, unknown>
+      : {};
+    const error = typeof record.error === "string" && /^[a-z0-9_:-]{1,80}$/i.test(record.error)
+      ? record.error
+      : "tool_failed";
+    const message = typeof record.message === "string"
+      ? this.safeErrorMessage(record.message)
+      : "工具执行失败，已使用安全降级回复。";
+    const sanitized: SanitizedToolFailureResult = { success: false, error, message };
+
+    if (typeof record.status === "number") {
+      sanitized.status = record.status;
+    }
+
+    return sanitized;
+  }
+
+  private isUnsafeToolReply(reply: string): boolean {
+    return /(?:^|\n)\s*(?:Error|TypeError|ReferenceError|SyntaxError):/i.test(reply) ||
+      /\b(?:Authorization|Bearer|Traceback|ECONN|ETIMEDOUT|stack|http_tool_)\b/i.test(reply) ||
+      /\bat\s+[A-Za-z0-9_$]+\s*\(/.test(reply);
+  }
+
+  private safeErrorMessage(error: unknown): string {
+    const raw = error instanceof Error ? error.message : String(error);
+    return raw
+      .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [redacted]")
+      .replace(/Authorization\s*[:=]\s*[^\s,;]+/gi, "Authorization: [redacted]")
+      .slice(0, 160);
   }
 
   private async completeFlow(flow: FlowDefinition, context: RuntimeContext, reply: string): Promise<string> {
@@ -418,6 +546,17 @@ export class RuntimeService {
     }
 
     return reply;
+  }
+
+  private async stopToolFlow(flow: FlowDefinition, context: RuntimeContext, reason: "tool_denied" | "tool_failed"): Promise<void> {
+    this.dependencies.fsm.complete(flow, context.session);
+    await this.record(context, "flow_completed", { flowName: flow.name, reason });
+
+    const resumedFlow = this.dependencies.stack.resumePreviousFlow(context.session);
+
+    if (resumedFlow !== undefined) {
+      await this.record(context, "flow_resumed", { flowName: resumedFlow });
+    }
   }
 
   private resolveToolInput(input: Record<string, unknown>, context: RuntimeContext): Record<string, unknown> {
@@ -467,7 +606,7 @@ export class RuntimeService {
       identityReplyTemplate: stringSetting(settings.identityReplyTemplate, "我是{{agentName}}"),
       askCustomerLastNamePrompt: stringSetting(settings.askCustomerLastNamePrompt, "顺便问下老板贵姓？"),
       customerTitleSuffix: stringSetting(settings.customerTitleSuffix, "总"),
-      collectCustomerLastName: false
+      collectCustomerLastName: booleanSetting(settings.collectCustomerLastName, false)
     };
   }
 
@@ -491,39 +630,6 @@ export class RuntimeService {
     return /^(你是谁|你是什么|你是机器人吗|你是人工吗|你是什么客服|你叫什么|怎么称呼你)$/.test(normalized);
   }
 
-  private extractCustomerLastName(text: string): string | undefined {
-    const normalized = text.trim().replace(/[\s，。！？!?、,.]/g, "");
-    const explicit = /(?:免贵)?(?:我)?姓([\u4e00-\u9fa5]{1,4})/.exec(normalized);
-
-    if (explicit !== null) {
-      return this.pickLikelyLastName(explicit[1]);
-    }
-
-    return this.isLikelyLastName(normalized) ? normalized : undefined;
-  }
-
-  private pickLikelyLastName(value: string | undefined): string | undefined {
-    if (value === undefined || value.length === 0) return undefined;
-    const compound = value.slice(0, 2);
-    if (this.isLikelyLastName(compound)) return compound;
-    const single = value.slice(0, 1);
-    return this.isLikelyLastName(single) ? single : undefined;
-  }
-
-  private isOnlyCustomerLastName(text: string, lastName: string): boolean {
-    const normalized = text.trim().replace(/[\s，。！？!?、,.]/g, "");
-    return new RegExp(`^(?:免贵)?(?:我)?姓${lastName}$`).test(normalized) || normalized === lastName;
-  }
-
-  private isLikelyLastName(value: string | undefined): value is string {
-    if (value === undefined) return false;
-    if (!/^[\u4e00-\u9fa5]{1,2}$/.test(value)) return false;
-    const compoundLastNames = new Set(["欧阳", "司马", "上官", "诸葛", "东方", "尉迟", "公孙", "慕容", "令狐", "宇文"]);
-    if (compoundLastNames.has(value)) return true;
-    if (value.length !== 1) return false;
-    return "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹母".includes(value);
-  }
-
   private renderTemplate(template: string, values: Record<string, string>): string {
     return template.replace(/{{\s*([A-Za-z0-9_]+)\s*}}/g, (_match, key: string) => values[key] ?? "");
   }
@@ -535,6 +641,90 @@ export class RuntimeService {
       stateName: result.stateName,
       resultType: result.type
     });
+  }
+
+  private async recordStateUpdate(context: RuntimeContext, update: StateUpdateResult | StateToolResultUpdate): Promise<void> {
+    for (const slotUpdate of update.slotUpdates) {
+      await this.record(context, "slot_updated", slotUpdate);
+    }
+
+    if (update.changes.length > 0) {
+      await this.record(context, "state_updated", { changes: update.changes });
+    }
+  }
+
+  private async recordPlanPolicyDecision(context: RuntimeContext, plan: AgentPlan): Promise<void> {
+    const primaryDecision = plan.decisions[0];
+
+    await this.recordPolicyDecision(context, {
+      stage: "before_action",
+      primaryDecisionType: primaryDecision?.type ?? "none",
+      action: actionFromAgentDecision(primaryDecision),
+      activeFlow: this.activeFlowName(context),
+      allowedTools: await this.allowedToolsForDecision(context, primaryDecision)
+    });
+  }
+
+  private async recordToolPolicyDecision(
+    context: RuntimeContext,
+    toolName: string,
+    action: ConversationAction,
+    usedToolReply: boolean,
+    legacyToolReplyUsed: boolean
+  ): Promise<void> {
+    await this.recordPolicyDecision(context, {
+      stage: "after_tool",
+      action,
+      toolName,
+      usedToolReply,
+      legacyToolReplyUsed,
+      activeFlow: this.activeFlowName(context),
+      allowedTools: await this.allowedToolsForContext(context)
+    });
+  }
+
+  private async recordPolicyDecision(context: RuntimeContext, payload: Record<string, unknown>): Promise<void> {
+    await this.record(context, "policy_decided", payload);
+  }
+
+  private activeFlowName(context: RuntimeContext): string | null {
+    return context.session.activeFlow?.flowName ?? null;
+  }
+
+  private async allowedToolsForDecision(context: RuntimeContext, decision: AgentDecision | undefined): Promise<string[]> {
+    if (decision?.type === "start_flow") {
+      return this.allowedToolsForFlow(context, decision.flowName);
+    }
+
+    if (decision?.type === "interrupt_flow") {
+      return this.allowedToolsForFlow(context, decision.toFlowName);
+    }
+
+    return this.allowedToolsForContext(context);
+  }
+
+  private async allowedToolsForContext(context: RuntimeContext): Promise<string[]> {
+    const activeFlow = context.session.activeFlow;
+
+    if (activeFlow === undefined) {
+      return [];
+    }
+
+    return this.allowedToolsForFlow(context, activeFlow.flowName, activeFlow.flowVersion);
+  }
+
+  private async allowedToolsForFlow(
+    context: RuntimeContext,
+    flowName: string,
+    flowVersion?: number | undefined
+  ): Promise<string[]> {
+    const flow = await this.getFlowDefinition(context.session.tenantId, flowName, flowVersion);
+
+    if (flow === undefined) {
+      return [];
+    }
+
+    return Array.from(new Set(Object.values(flow.states).map((state) => state.tool?.name).filter(isString)));
   }
 
   private async getFlowDefinition(
@@ -601,12 +791,30 @@ type DialoguePolicy = {
   collectCustomerLastName: boolean;
 };
 
+type ToolReplyDecision = {
+  action: ConversationAction;
+  reply?: string | undefined;
+  usedToolReply: boolean;
+  legacyToolReplyUsed: boolean;
+};
+
+type SanitizedToolFailureResult = {
+  success: false;
+  error: string;
+  message: string;
+  status?: number | undefined;
+};
+
 function stringSetting(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
 function booleanSetting(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string";
 }
 
 function isUuid(value: string): boolean {

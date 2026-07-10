@@ -1,0 +1,263 @@
+用户输入
+  ↓
+1. Context Builder
+组合 conversationState / CRM / 商品 / 客户画像 / 情绪 / 历史聊天
+
+  ↓
+2. State Tracker
+先更新状态：用户这句话改变了什么？
+- 新意图？
+- 槽位填了？
+- 情绪变了？
+- 是否打断当前流程？
+- 是否砍价次数 +1？
+
+  ↓
+3. Skill Runtime / Policy Engine
+决定现在该怎么聊
+
+返回：
+{
+  primarySkill: "price_negotiation",
+  supportingSkills: ["empathy", "trust_building"],
+  suspendSkills: ["slot_collection"],
+  nextAction: "label_then_probe",
+  toolPlan: "maybe_need_product_price"
+}
+
+  ↓
+4. Action Executor
+判断这个 action 是否需要工具
+
+  ↓
+5. Tool Loop
+有限轮调用工具，拿到业务信息
+
+  ↓
+6. Response Renderer
+把策略 + 工具结果 + 风格要求交给 LLM，生成真人客服回复
+
+  ↓
+返回客户
+
+你原来的理解是对的，只是中间最好加一个 State Tracker。
+
+最重要的补充 1：先更新状态，再选 skill
+
+不要直接：
+
+用户消息 → skill router
+
+最好是：
+
+用户消息 → state update → skill runtime
+
+因为 skill 判断不只靠用户这句话，还要靠状态。
+
+比如客户说：
+
+还能便宜吗？
+
+如果是第一次问，策略是：
+
+先认可，再问预算
+
+如果是第四次问，策略是：
+
+友好但坚定，不继续让价，给替代方案
+
+所以你需要先更新：
+
+state.negotiation.priceRequestCount += 1;
+
+然后 skill 才知道怎么处理。
+
+最重要的补充 2：LLM 不应该自由决定工具调用
+
+你可以让 LLM 建议 调工具，但最好由 runtime 审批。
+
+不要这样：
+
+LLM 想调什么工具就调什么工具
+
+而是这样：
+
+const decision = await policyEngine.decide(ctx);
+
+if (decision.allowedTools.includes("queryProductPrice")) {
+  const result = await toolExecutor.run(...);
+}
+
+也就是：
+
+Skill / Policy 决定允许哪些工具
+LLM 只在允许范围内选择
+
+否则客服系统容易出现：
+
+乱查订单
+乱报价
+乱承诺优惠
+不该转人工也转人工
+不该查询客户隐私也查
+最重要的补充 3：工具调用后要重新决策一次
+
+不要工具返回后直接让 LLM 回复。
+
+更稳的是：
+
+用户输入
+  ↓
+第一次 Policy Decision
+  ↓
+调用工具
+  ↓
+工具结果进入 state
+  ↓
+第二次 Policy Decision
+  ↓
+生成回复
+
+比如：
+
+客户：这个能便宜点吗？
+
+第一次策略：
+
+{
+  "nextAction": "check_price_authority",
+  "allowedTools": ["queryProductMargin", "queryDiscountPolicy"]
+}
+
+工具返回：
+
+{
+  "canDiscount": false,
+  "alternativeProducts": ["A款", "B款"]
+}
+
+第二次策略变成：
+
+{
+  "nextAction": "hold_price_and_offer_alternative",
+  "primarySkill": "price_negotiation",
+  "supportingSkills": ["empathy"]
+}
+
+最后回复：
+
+这个价格确实已经比较实了，再降空间不大。  
+如果您预算卡得紧，我可以帮您看一款性价比更高的。
+
+这样比直接让 LLM 根据工具结果自由发挥稳很多。
+
+最重要的补充 4：Action 要标准化
+
+不要让 action 太随意。
+
+建议你先定义一批固定 action：
+
+type ConversationAction =
+  | "answer_directly"
+  | "ask_slot"
+  | "label_then_probe"
+  | "empathize_then_redirect"
+  | "hold_price"
+  | "offer_alternative"
+  | "clarify_intent"
+  | "smalltalk_then_resume"
+  | "stop_asking_slot"
+  | "handoff_to_human"
+  | "close_conversation";
+
+skill runtime 不直接生成回复，只输出：
+
+{
+  "action": "label_then_probe",
+  "style": {
+    "tone": "warm",
+    "length": "short",
+    "humanLike": true
+  },
+  "constraints": [
+    "不要直接降价",
+    "不要一次问多个问题",
+    "不要说自己是AI"
+  ]
+}
+
+然后 LLM 只负责把它变成自然话术。
+
+所以完整一点是这样
+用户输入
+  ↓
+Context Builder
+  ↓
+State Tracker
+  ↓
+Skill Runtime
+  ↓
+Action Decision
+  ↓
+Tool Permission Check
+  ↓
+Limited Tool Loop
+  ↓
+State Update
+  ↓
+Final Policy Check
+  ↓
+LLM Render Reply
+  ↓
+返回客户
+
+代码上大概是：
+
+async function handleMessage(input: UserMessage) {
+  const ctx = await buildContext(input);
+
+  const updatedState = await stateTracker.update(ctx);
+
+  let decision = await skillRuntime.decide({
+    ...ctx,
+    state: updatedState,
+  });
+
+  let toolResults = [];
+
+  if (decision.needTool) {
+    toolResults = await toolExecutor.runLimited({
+      decision,
+      ctx,
+      maxSteps: 3,
+    });
+
+    const newState = await stateTracker.applyToolResults(
+      updatedState,
+      toolResults
+    );
+
+    decision = await skillRuntime.decide({
+      ...ctx,
+      state: newState,
+      toolResults,
+    });
+  }
+
+  const reply = await responseRenderer.render({
+    ctx,
+    decision,
+    toolResults,
+  });
+
+  await saveConversationState(ctx.conversationId, decision, toolResults);
+
+  return reply;
+}
+你现在这个方向是对的
+
+一句话总结：
+
+LLM 不是大脑。
+Skill Runtime / Policy Engine 才是客服行为大脑。
+LLM 只是理解器 + 话术生成器 + 有限制的工具调用器。

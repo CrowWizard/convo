@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { registerAdminRoutes } from "../src/admin/http/admin-routes.js";
+import { dialogueSettingsFromRecord, registerAdminRoutes } from "../src/admin/http/admin-routes.js";
 import type { AppDatabase } from "../src/db/drizzle.js";
 
 function createAppWithAdminRoutes() {
@@ -36,5 +36,10 @@ describe("Admin API auth boundary", () => {
     expect(response.statusCode).toBe(415);
     expect(response.json()).toMatchObject({ code: "unsupported_media_type" });
     await app.close();
+  });
+
+  it("should keep customer last-name collection disabled by default", () => {
+    expect(dialogueSettingsFromRecord({}).collectCustomerLastName).toBe(false);
+    expect(dialogueSettingsFromRecord({ collectCustomerLastName: true }).collectCustomerLastName).toBe(true);
   });
 });

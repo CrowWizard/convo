@@ -279,3 +279,8 @@
 | 2026-07-07 17:22 CST | 删除旧 Podman 存储目录 | 已卸载 `/var/lib/containers/storage` 下残留 overlay 挂载点并删除旧目录；`podman info`、`podman images`、`podman run --rm localhost/convo-admin:local nginx -t` 均通过，根分区可用空间恢复到约 20G。 |
 | 2026-07-08 00:30 CST | 新增远程部署 Compose 配置 | 已新增 `docker-compose.remote.yml` 和 `.env.remote.example`，用于远程已有 PostgreSQL/Redis 的部署场景；远程只运行 API、Admin、db-init 和 admin-seed，不再创建数据库与 Redis 容器。 |
 | 2026-07-08 23:02 CST | 修复远程 Compose 外部网络接入 | 已为 `docker-compose.remote.yml` 增加 `CONVO_NETWORK` 外部网络配置，默认接入 `docker_default`，使 API/Admin/init 容器可解析远程已有 Redis 服务名 `redis`，同时保留 Admin Nginx 到 `api:3000` 的服务名访问。 |
+| 2026-07-09 16:55 CST | 实施 Runtime 状态、策略与工具治理第一段 | 已新增 `StateTracker`、`ToolPolicy` 和 `ConversationAction`，Runtime 改为先更新状态再决策；补齐 `collectCustomerLastName` 设置读取、`state_updated`、`policy_decided`、`tool_denied`、`tool_failed` 事件；工具审批通过后才记录 `tool_called`，工具异常和失败结果统一安全降级。 |
+| 2026-07-09 16:55 CST | 验证 Runtime 治理第一段 | `npm run build`、`npm run test:run`、`npm run test:run -- test/runtime-service.test.ts test/tool-execution.test.ts test/agent-runtime.test.ts` 均通过；全量测试 18 个文件、144 个用例通过。 |
+| 2026-07-09 17:03 CST | 修复 Runtime 治理 QA 发现项 | 已将管理端话术设置缺省 `collectCustomerLastName` 改为 `false` 并补测试；工具失败结果不再执行 output mapping；工具拒绝或失败后结束当前 Flow，避免下一轮重复触发同一坏工具。 |
+| 2026-07-09 17:03 CST | 验证 Runtime 治理 QA 修复 | `npm run build`、`npm run test:run -- test/runtime-service.test.ts test/tool-execution.test.ts test/agent-runtime.test.ts test/admin-auth.test.ts`、`npm run test:run` 均通过；全量测试 18 个文件、145 个用例通过。 |
+| 2026-07-09 17:04 CST | 独立 QA 复核 Runtime 治理修复 | 针对管理端默认值、失败工具 output mapping、失败后重复触发三个问题复核，确认均已关闭。 |
