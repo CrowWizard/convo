@@ -9,6 +9,8 @@ import type { RuntimeContext } from "./runtime-context.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
 import { EventRecorder } from "./event-recorder.js";
 import { ResponseRenderer } from "./response-renderer.js";
+import type { ReplyHint } from "../intent/intent-recognition-adapter.js";
+import { isSafeReplyHint } from "../slot/service-slot-policy.js";
 
 export type ActionExecutorDependencies = {
   flows: FlowRegistry;
@@ -105,9 +107,7 @@ export class ActionExecutor {
     }
 
     const flowReply = await this.dependencies.runActiveFlow(flow, context);
-    return decision.replyHint === undefined || context.temp.commercialAttempted === true
-      ? flowReply
-      : this.dependencies.responseRenderer.renderReply(decision.replyHint, context);
+    return this.renderMatchingSlotHint(flow, decision.replyHint, flowReply, context);
   }
 
   private async interruptFlow(decision: Extract<AgentDecision, { type: "interrupt_flow" }>, context: RuntimeContext): Promise<string> {
@@ -130,9 +130,26 @@ export class ActionExecutor {
     }
 
     const flowReply = await this.dependencies.runActiveFlow(nextFlow, context);
-    return decision.replyHint === undefined || context.temp.commercialAttempted === true
-      ? flowReply
-      : this.dependencies.responseRenderer.renderReply(decision.replyHint, context);
+    return this.renderMatchingSlotHint(nextFlow, decision.replyHint, flowReply, context);
+  }
+
+  private renderMatchingSlotHint(
+    flow: FlowDefinition,
+    replyHint: ReplyHint | undefined,
+    flowReply: string,
+    context: RuntimeContext
+  ): string {
+    const activeFlow = context.session.activeFlow;
+    if (replyHint === undefined || context.temp.toolAttempted === true || activeFlow?.flowName !== flow.name) {
+      return flowReply;
+    }
+
+    const currentSlot = flow.states[activeFlow.currentState]?.slot;
+    if (currentSlot === undefined || !isSafeReplyHint(replyHint, currentSlot) || activeFlow.slots[currentSlot] != null) {
+      return flowReply;
+    }
+
+    return this.dependencies.responseRenderer.renderReply(replyHint.text, context);
   }
 
   private async continueFlow(flowName: string, context: RuntimeContext): Promise<string> {

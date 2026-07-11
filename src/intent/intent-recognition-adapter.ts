@@ -1,10 +1,15 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 
+export type ReplyHint = {
+  text: string;
+  slot: string;
+};
+
 export type IntentRecognitionCandidate = {
   intent: string;
   confidence: number;
   data?: Record<string, unknown>;
-  replyHint?: string;
+  replyHint?: ReplyHint;
 };
 
 export type IntentRecognitionResult = IntentRecognitionCandidate & {

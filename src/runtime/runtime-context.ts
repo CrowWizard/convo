@@ -11,6 +11,7 @@ export type TempState = {
   commercialEvidence: CommercialEvidence[];
   commercialResolution?: CommercialResolution;
   commercialAttempted?: boolean;
+  toolAttempted?: boolean;
   userSignal?: UserSignalDetection;
   policyStateUpdateFlags?: {
     priceRequestCountIncremented?: boolean;

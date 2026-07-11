@@ -24,6 +24,7 @@ import type { RuntimeContext } from "./runtime-context.js";
 
 const SERVICE_CONTEXT_SLOTS = [
   "service_need",
+  "service_region",
   "service_address",
   "place_type",
   "area_size",
@@ -300,6 +301,10 @@ export class StateTracker {
   private async extractMessageContextSlots(context: RuntimeContext): Promise<StateToolResultUpdate> {
     const currentSlot = await this.getCurrentActiveSlot(context);
     const extracted = await this.extractValidSlots(context.message.message, SERVICE_CONTEXT_SLOTS, currentSlot);
+
+    if (currentSlot !== "service_region" && context.session.slots.service_region != null) {
+      delete extracted.service_region;
+    }
 
     if (Object.keys(extracted).length === 0) {
       return { changes: [], slotUpdates: [] };

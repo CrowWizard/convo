@@ -152,7 +152,17 @@ describe("Runtime pipeline boundaries", () => {
       intent: "tool_intent",
       initial_state: "call_tool",
       states: {
-        call_tool: { tool: { name: "replyTool", input: {} }, terminal: false }
+        call_tool: {
+          tool: {
+            name: "replyTool",
+            input: {
+              query: "$slots.service_need $slots.service_region",
+              count: "$slots.count",
+              omitted: "$slots.service_need $slots.missing"
+            }
+          },
+          terminal: false
+        }
       }
     };
     const fsm = new FsmEngine();
@@ -160,11 +170,19 @@ describe("Runtime pipeline boundaries", () => {
     const slots = new SlotManager();
     const flows = new FlowRegistry([flow]);
     const registry = new ToolRegistry();
+    let receivedInput: unknown;
     registry.register({
       name: "replyTool",
       description: "测试回复工具",
-      schema: z.object({}),
-      execute: async () => ({ reply: "工具确认完成。" })
+      schema: z.object({
+        query: z.string(),
+        count: z.number(),
+        omitted: z.string().optional()
+      }),
+      execute: async (input) => {
+        receivedInput = input;
+        return { reply: "工具确认完成。" };
+      }
     });
     const tools = new ToolExecutor(registry);
     const events = new InMemoryConversationEventStore();
@@ -175,6 +193,7 @@ describe("Runtime pipeline boundaries", () => {
       { id: "user-1", tenantId: "tenant-1", profile: {} }
     );
     fsm.startFlow(flow, context.session);
+    context.session.activeFlow!.slots = { service_need: "灭蟑螂", service_region: "上海浦东", count: 2 };
     const loop = new ToolLoop({
       fsm,
       stack,
@@ -198,6 +217,8 @@ describe("Runtime pipeline boundaries", () => {
     const reply = await loop.runActiveFlow(flow, context);
 
     expect(reply).toBe("工具确认完成。");
+    expect(receivedInput).toEqual({ query: "灭蟑螂 上海浦东", count: 2 });
+    expect(context.temp.toolAttempted).toBe(true);
     expect(context.temp.toolResults.replyTool).toMatchObject({ reply: "工具确认完成。" });
     expect(events.events.map((event) => event.type)).toEqual([
       "state_transition",

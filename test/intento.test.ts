@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Intento, type IntentDefinition } from "../src/intent/intento.js";
+import { IntentRecognizedOutputSchema } from "../src/intent/intento-types.js";
 
 const sampleIntents: IntentDefinition[] = [
   {
@@ -48,6 +49,32 @@ const sampleIntents: IntentDefinition[] = [
 ];
 
 describe("Intento Library", () => {
+  describe("reply_hint 契约", () => {
+    const baseOutput = {
+      code: "intent-recognized" as const,
+      output: { intent_code: "service_inquiry", data: {} }
+    };
+
+    it("要求 reply_hint 与目标槽位成对出现", () => {
+      expect(IntentRecognizedOutputSchema.safeParse({
+        ...baseOutput,
+        output: { ...baseOutput.output, reply_hint: "请说一下区域。" }
+      }).success).toBe(false);
+      expect(IntentRecognizedOutputSchema.safeParse({
+        ...baseOutput,
+        output: { ...baseOutput.output, reply_hint_slot: "service_region" }
+      }).success).toBe(false);
+      expect(IntentRecognizedOutputSchema.safeParse({
+        ...baseOutput,
+        output: {
+          ...baseOutput.output,
+          reply_hint: "请说一下区域。",
+          reply_hint_slot: "service_region"
+        }
+      }).success).toBe(true);
+    });
+  });
+
   describe("构造函数校验", () => {
     it("缺少 projectDescription 应抛错", () => {
       expect(

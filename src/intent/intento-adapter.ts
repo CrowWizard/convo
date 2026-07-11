@@ -49,10 +49,13 @@ export class IntentoAdapter implements IntentRecognitionAdapter {
     this.ruleAdapter = new RuleBasedIntentRecognitionAdapter(config.intents);
   }
 
-  public async recognize(text: string, _context?: RuntimeContext): Promise<IntentRecognitionResult | undefined> {
+  public async recognize(text: string, context?: RuntimeContext): Promise<IntentRecognitionResult | undefined> {
     try {
       const ruleResult = await this.ruleAdapter.recognize(text);
-      const result = await this.intento.recognize(text);
+      const currentSlots = context === undefined
+        ? undefined
+        : { ...context.session.slots, ...context.session.activeFlow?.slots };
+      const result = await this.intento.recognize(text, currentSlots);
 
       if (!result.success || !result.output) {
         console.log("[IntentoAdapter] recognize 失败:", result.error ?? "无输出");
@@ -67,8 +70,11 @@ export class IntentoAdapter implements IntentRecognitionAdapter {
           data: result.output.output.data,
         };
 
-        if (result.output.output.reply_hint !== undefined) {
-          recognitionResult.replyHint = result.output.output.reply_hint;
+        if (result.output.output.reply_hint !== undefined && result.output.output.reply_hint_slot !== undefined) {
+          recognitionResult.replyHint = {
+            text: result.output.output.reply_hint,
+            slot: result.output.output.reply_hint_slot
+          };
         }
 
         return mergeIntentoAndRuleResults(recognitionResult, ruleResult);

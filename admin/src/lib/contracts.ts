@@ -163,6 +163,24 @@ export const flowCreateInputSchema = z.object({ name: z.string().min(1), yaml: z
 export const flowSaveInputSchema = z.object({ yaml: z.string().min(1) });
 export const flowValidateInputSchema = z.object({ yaml: z.string().min(1) });
 export const flowRevertInputSchema = z.object({ version: z.number().int().positive() });
+export const recommendedServiceDraftResultSchema = z.object({
+  created: z.array(z.string()),
+  skipped: z.array(z.string()),
+  source: z.object({
+    businessContextSummary: z.string(),
+    categories: z.array(z.string()),
+    serviceFields: z.array(z.enum([
+      "service_need",
+      "service_region",
+      "service_address",
+      "place_type",
+      "area_size",
+      "expected_visit_time",
+      "contact_info"
+    ]))
+  }),
+  warnings: z.array(z.string())
+});
 
 export const flowValidationResultSchema = z.object({
   ok: z.boolean(),
@@ -177,6 +195,7 @@ export type FlowDefinition = z.infer<typeof flowDefinitionSchema>;
 export type FlowDefinitionSummary = z.infer<typeof flowDefinitionSummarySchema>;
 export type FlowVersion = z.infer<typeof flowVersionSchema>;
 export type FlowDetail = z.infer<typeof flowDetailSchema>;
+export type RecommendedServiceDraftResult = z.infer<typeof recommendedServiceDraftResultSchema>;
 export type FlowValidationResult = z.infer<typeof flowValidationResultSchema>;
 
 /* --------------------------------- intents ---------------------------------- */

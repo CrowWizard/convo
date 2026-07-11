@@ -21,7 +21,7 @@ import { RuntimeService } from "../src/runtime/runtime.service.js";
 import { createSessionState } from "../src/runtime/runtime-context.js";
 import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-runtime-config.js";
 import type { AgentPlan, AgentRuntime } from "../src/agent/agent-runtime.js";
-import type { IntentRecognitionAdapter } from "../src/intent/intent-recognition-adapter.js";
+import type { IntentRecognitionAdapter, ReplyHint } from "../src/intent/intent-recognition-adapter.js";
 import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
 import { InMemoryProductCatalog } from "../src/catalog/in-memory-product-catalog.js";
 import { createProductTools } from "../src/tools/product-tools.js";
@@ -400,7 +400,7 @@ describe("RuntimeService", () => {
       flow,
       new ToolExecutor(new ToolRegistry()),
       { product_id: "product-1" },
-      "报价成功，只要 1 元。"
+      { text: "报价成功，只要 1 元。", slot: "product_id" }
     );
 
     const result = await runtime.handleMessage(message("报价"));
@@ -654,21 +654,23 @@ describe("RuntimeService", () => {
     ]));
   });
 
-  it("keeps service test context after collecting title, address, place type and area", async () => {
+  it("keeps service test context after collecting region, address, place type and area", async () => {
     const { runtime, sessions } = createServiceRuntime();
 
     const first = await runtime.handleMessage(message("我这边有很多老鼠，我要预约上门服务", { tenantId: "tenant-service" }));
-    expect(first.reply).toContain("请发一下服务地址");
+    expect(first.reply).toContain("所在城市或区县");
     expect(first.reply).not.toContain("顺便问下老板贵姓？");
     expect(first.reply).not.toContain("请问需要处理哪类问题");
 
     const second = await runtime.handleMessage(message("免贵姓孟，灭鼠、灭蟑螂。两个", { tenantId: "tenant-service" }));
-    expect(second.reply).toContain("请发一下服务地址");
+    expect(second.reply).toContain("所在城市或区县");
     expect(second.reply).not.toContain("顺便问下老板贵姓？");
+
+    const region = await runtime.handleMessage(message("上海市浦东新区", { tenantId: "tenant-service" }));
+    expect(region.reply).toContain("详细服务地址");
 
     const third = await runtime.handleMessage(message("全通金融谷3楼 310", { tenantId: "tenant-service" }));
     expect(third.reply).toContain("请问是住宅、餐饮店、办公室、仓库");
-    expect(third.reply).not.toContain("服务地址");
 
     const fourth = await runtime.handleMessage(message("公司", { tenantId: "tenant-service" }));
     expect(fourth.reply).toContain("大概面积是多少平方米");
@@ -681,6 +683,7 @@ describe("RuntimeService", () => {
     expect(session?.slots.customer_last_name).toBeUndefined();
     expect(session?.activeFlow?.slots).toMatchObject({
       service_need: "灭鼠、灭蟑螂",
+      service_region: "上海市浦东新区",
       service_address: "全通金融谷3楼 310",
       place_type: "公司",
       area_size: "30平方米"
@@ -693,10 +696,13 @@ describe("RuntimeService", () => {
     const inquiry = await runtime.handleMessage(message("免贵姓母，家里厨房很多蟑螂，你们可以上门服务么", {
       tenantId: "tenant-service"
     }));
-    expect(inquiry.reply).toContain("灭蟑螂");
+    expect(inquiry.reply).toContain("所在城市或区县");
+
+    const scope = await runtime.handleMessage(message("上海市浦东新区", { tenantId: "tenant-service" }));
+    expect(scope.reply).toContain("灭蟑螂");
 
     const appointment = await runtime.handleMessage(message("预约", { tenantId: "tenant-service" }));
-    expect(appointment.reply).toContain("请发一下服务地址");
+    expect(appointment.reply).toContain("详细服务地址");
     expect(appointment.reply).not.toContain("请问需要处理哪类问题");
 
     const address = await runtime.handleMessage(message("浦东新区，高桥小区301", { tenantId: "tenant-service" }));
@@ -717,6 +723,7 @@ describe("RuntimeService", () => {
     const session = await sessions.loadSession("tenant-service", "session-1");
     expect(session?.slots).toMatchObject({
       service_need: "灭蟑螂",
+      service_region: "上海市浦东新区",
       service_address: "浦东新区，高桥小区301",
       place_type: "住宅",
       area_size: "60平方米",
@@ -746,25 +753,46 @@ describe("RuntimeService", () => {
 
   it("uses reply hint while preserving promoted price flow state", async () => {
     const { runtime, sessions } = createCompoundServiceRuntime({
-      replyHint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+      replyHint: {
+        text: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？",
+        slot: "area_size"
+      }
     });
 
     const reply = await runtime.handleMessage(message("我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？", {
       tenantId: "tenant-compound"
     }));
 
-    expect(reply.reply).toBe("亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？");
+    expect(reply.reply).toBe("大概面积是多少平方米？我先按统一价格标准帮您估算。");
 
     const session = await sessions.loadSession("tenant-compound", "session-1");
     expect(session?.activeFlow?.flowName).toBe("service_price_inquiry");
   });
 
+  it("rejects reply hint targeting a different flow slot", async () => {
+    const { runtime } = createCompoundServiceRuntime({
+      replyHint: { text: "请发一下详细地址。", slot: "service_address" }
+    });
+
+    const reply = await runtime.handleMessage(message("蟑螂服务怎么收费", {
+      tenantId: "tenant-compound"
+    }));
+
+    expect(reply.reply).toContain("大概面积是多少平方米");
+    expect(reply.reply).not.toContain("详细地址");
+  });
+
   it("keeps active price flow when visit area question has reply hint", async () => {
     const { runtime, sessions } = createCompoundServiceRuntime({
       replyHints: {
-        "我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？":
-          "亲，我们可以上门灭蟑螂的。收费是根据您家的面积来算的，您方便告诉我大概多大面积吗？",
-        "昆山可以上门么": "亲，昆山的话我需要帮您确认一下服务范围，方便说一下具体在昆山哪个位置吗？"
+        "我家有很多蟑螂，很头痛，你们可以上门服务么？还有怎么收费的？": {
+          text: "亲，我们可以上门灭蟑螂的。收费是根据您家的面积来算的，您方便告诉我大概多大面积吗？",
+          slot: "area_size"
+        },
+        "可以上门服务吗": {
+          text: "亲，方便说一下所在城市或区县，我帮您确认服务范围。",
+          slot: "service_region"
+        }
       }
     });
 
@@ -773,13 +801,13 @@ describe("RuntimeService", () => {
     }));
 
     await runtime.handleMessage(message("70平米", { tenantId: "tenant-compound" }));
-    const reply = await runtime.handleMessage(message("昆山可以上门么", { tenantId: "tenant-compound" }));
+    const reply = await runtime.handleMessage(message("可以上门服务吗", { tenantId: "tenant-compound" }));
 
-    expect(reply.reply).toBe("亲，昆山的话我需要帮您确认一下服务范围，方便说一下具体在昆山哪个位置吗？");
+    expect(reply.reply).toBe("可以上门处理，请发一下地址和面积。");
 
     const session = await sessions.loadSession("tenant-compound", "session-1");
     expect(session?.activeFlow?.flowName).toBe("service_price_inquiry");
-    expect(session?.activeFlow?.currentState).toBe("ask_address");
+    expect(session?.activeFlow?.currentState).toBe("ask_region");
     expect(session?.slots.service_need).toBe("灭蟑螂");
   });
 
@@ -801,7 +829,7 @@ function createRuntimeForSingleFlow(
   flow: FlowDefinition,
   tools = new ToolExecutor(new ToolRegistry()),
   initialSlots?: Record<string, unknown>,
-  replyHint?: string,
+  replyHint?: ReplyHint,
   policy?: AgentPlan["policy"]
 ): {
   runtime: RuntimeService;
@@ -1013,8 +1041,14 @@ function createServiceRuntime(): { runtime: RuntimeService; sessions: InMemorySe
     states: {
       ask_service_need: {
         slot: "service_need",
-        next: "answer_inquiry",
+        next: "ask_region",
         prompt: "您想咨询哪类服务？比如灭鼠、灭蟑螂、灭蚊蝇，或者直接说现场遇到的问题。",
+        terminal: false
+      },
+      ask_region: {
+        slot: "service_region",
+        next: "answer_inquiry",
+        prompt: "请说一下所在城市或区县，我先确认是否在服务范围内。",
         terminal: false
       },
       answer_inquiry: {
@@ -1030,14 +1064,20 @@ function createServiceRuntime(): { runtime: RuntimeService; sessions: InMemorySe
     states: {
       ask_service_need: {
         slot: "service_need",
-        next: "ask_address",
+        next: "ask_region",
         prompt: "请问需要处理哪类问题？比如鼠、蟑螂、蚊、蝇，或者多个一起处理。",
+        terminal: false
+      },
+      ask_region: {
+        slot: "service_region",
+        next: "ask_address",
+        prompt: "请说一下所在城市或区县，我先确认是否在服务范围内。",
         terminal: false
       },
       ask_address: {
         slot: "service_address",
         next: "ask_place_type",
-        prompt: "请发一下服务地址或所在城市区域，我们先确认是否在服务范围内。",
+        prompt: "请发一下详细服务地址，方便确认上门位置。",
         terminal: false
       },
       ask_place_type: {
@@ -1065,7 +1105,7 @@ function createServiceRuntime(): { runtime: RuntimeService; sessions: InMemorySe
         terminal: false
       },
       done: {
-        prompt: "好的，已记录您的上门需求：问题 $slots.service_need，地址 $slots.service_address，场所 $slots.place_type，面积 $slots.area_size，期望时间 $slots.expected_visit_time，联系方式 $slots.contact_info。",
+        prompt: "好的，已记录您的上门需求：问题 $slots.service_need，区域 $slots.service_region，地址 $slots.service_address，场所 $slots.place_type，面积 $slots.area_size，期望时间 $slots.expected_visit_time，联系方式 $slots.contact_info。",
         terminal: true
       }
     }
@@ -1116,8 +1156,8 @@ function createServiceRuntime(): { runtime: RuntimeService; sessions: InMemorySe
 }
 
 function createCompoundServiceRuntime(options: {
-  replyHint?: string;
-  replyHints?: Record<string, string>;
+  replyHint?: ReplyHint;
+  replyHints?: Record<string, ReplyHint>;
 } = {}): { runtime: RuntimeService; sessions: InMemorySessionStore } {
   const flows = new FlowRegistry([compoundServicePriceFlow, compoundServiceInquiryFlow]);
   const intents = new RuleBasedIntentRecognitionAdapter([
@@ -1164,13 +1204,13 @@ const compoundServicePriceFlow: FlowDefinition = {
   states: {
     ask_area: {
       slot: "area_size",
-      next: "ask_address",
+      next: "ask_region",
       prompt: "大概面积是多少平方米？我先按统一价格标准帮您估算。",
       terminal: false
     },
-    ask_address: {
-      slot: "service_address",
-      prompt: "请发一下服务地址或所在城市区域。",
+    ask_region: {
+      slot: "service_region",
+      prompt: "请说一下所在城市或区县，我先确认服务范围。",
       terminal: false
     }
   }
@@ -1201,7 +1241,7 @@ function createInterruptReplyHintRuntime(): { runtime: RuntimeService; sessions:
         confidence: 1,
         currentFlowSlots: {},
         targetFlowSlots: {},
-        replyHint: "我先帮您查物流，发下订单号哈。"
+        replyHint: { text: "我先帮您查物流，发下订单号哈。", slot: "orderId" }
       }]
     })
   };

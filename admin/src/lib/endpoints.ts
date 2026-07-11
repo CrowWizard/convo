@@ -5,6 +5,7 @@ import {
   adminAccountUpdateInputSchema,
   flowCreateInputSchema, flowDetailSchema, flowDefinitionSummarySchema, flowSaveInputSchema,
   flowRevertInputSchema, flowValidateInputSchema, flowValidationResultSchema,
+  recommendedServiceDraftResultSchema,
   intentRecognizeInputSchema, intentRecognizeResultSchema, intentRoutingSchema,
   toolDefinitionSchema, toolCreateInputSchema, toolTestInputSchema, toolTestResultSchema,
   llmProviderConfigSchema, llmSlotTestInputSchema, knowledgeProviderConfigSchema,
@@ -24,6 +25,7 @@ import {
   feishuWsVerifyInputSchema, feishuWsVerifyResultSchema, feishuSendTestInputSchema, feishuSendTestResultSchema,
   healthStatusSchema, overviewSchema,
   type FlowDefinitionSummary, type FlowDetail, type FlowValidationResult,
+  type RecommendedServiceDraftResult,
   type IntentRouting, type IntentRecognizeResult,
   type ToolDefinition, type ToolTestResult,
   type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
@@ -78,6 +80,8 @@ export const adminEndpoints = {
   getFlow: (id: string, signal?: AbortSignal) => api.get(`/flows/${encodeURIComponent(id)}`, flowDetailSchema, signal),
   createFlow: (input: z.infer<typeof flowCreateInputSchema>, tenantId?: string) =>
     api.post(withTenant("/flows", tenantId), flowDetailSchema, input),
+  createRecommendedServiceDrafts: (tenantId?: string): Promise<RecommendedServiceDraftResult> =>
+    api.post(withTenant("/flows/recommended-service-drafts", tenantId), recommendedServiceDraftResultSchema, {}),
   saveFlow: (id: string, input: z.infer<typeof flowSaveInputSchema>) =>
     api.put(`/flows/${encodeURIComponent(id)}`, flowDetailSchema, input),
   validateFlow: (id: string, input: z.infer<typeof flowValidateInputSchema>) =>
@@ -244,7 +248,7 @@ export const adminEndpoints = {
 
 export type {
   AuthMe,
-  FlowDefinitionSummary, FlowDetail, FlowValidationResult,
+  FlowDefinitionSummary, FlowDetail, FlowValidationResult, RecommendedServiceDraftResult,
   IntentRouting, IntentRecognizeResult,
   ToolDefinition, ToolTestResult,
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,

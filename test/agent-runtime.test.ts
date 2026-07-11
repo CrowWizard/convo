@@ -75,7 +75,11 @@ describe("DefaultAgentRuntime", () => {
   it("carries reply hint into interrupt_flow decisions", async () => {
     const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
     const intents: IntentRecognitionAdapter = {
-      recognize: async () => ({ intent: "query_shipping", confidence: 1, replyHint: "我先帮您查物流，发下订单号哈。" })
+      recognize: async () => ({
+        intent: "query_shipping",
+        confidence: 1,
+        replyHint: { text: "我先帮您查物流，发下订单号哈。", slot: "orderId" }
+      })
     };
     const agent = new DefaultAgentRuntime(flows, intents, new SlotManager());
     const incoming = message("我想查询物流");
@@ -99,7 +103,7 @@ describe("DefaultAgentRuntime", () => {
           confidence: 1,
           currentFlowSlots: {},
           targetFlowSlots: {},
-          replyHint: "我先帮您查物流，发下订单号哈。"
+          replyHint: { text: "我先帮您查物流，发下订单号哈。", slot: "orderId" }
         }
       ]
     });

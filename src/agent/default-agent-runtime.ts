@@ -1,6 +1,7 @@
 import { FlowRegistry } from "../flow/flow-registry.js";
 import type { FlowDefinition } from "../flow/flow-types.js";
 import type { RuntimeContext } from "../runtime/runtime-context.js";
+import type { ReplyHint } from "../intent/intent-recognition-adapter.js";
 import type { IntentRecognitionAdapter, IntentRecognitionCandidate } from "../intent/intent-recognition-adapter.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import type { PolicyDecision } from "../policy/policy-decision.js";
@@ -17,6 +18,7 @@ import { createSalesOpeningReply, type CustomerChatProvider } from "./customer-c
 import type { AgentDecision, AgentPlan, AgentRuntime } from "./agent-runtime.js";
 import { SafetyRenderer } from "../policy/rendering/safety-renderer.js";
 import { HumanStyleRenderer } from "../policy/rendering/human-style-renderer.js";
+import { isSafeReplyHint } from "../slot/service-slot-policy.js";
 
 export class DefaultAgentRuntime implements AgentRuntime {
   private readonly configResolver: TenantRuntimeConfigResolver;
@@ -148,7 +150,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
       return this.recoverFromInvalidActiveFlow(context, `missing_state:${activeFlow.currentState}`);
     }
 
-    const extracted = await this.extractValidSlots(context.message.message, this.getFlowSlots(flow), state.slot);
+    const extracted = await this.extractValidSlots(
+      context.message.message,
+      this.getMissingSlots(flow, activeFlow.slots),
+      state.slot
+    );
     const intent = await config.intents.recognize(context.message.message, context);
 
     const policy = this.skills?.decide(context, intent?.intent, state.policy?.skillIds);
@@ -166,10 +172,6 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const newSlotsFromThisRound = { ...extracted, ...llmSlots };
 
     if (intent !== undefined && intent.intent !== flow.intent && !this.shouldKeepActiveFlow(newSlotsFromThisRound)) {
-      if (intent.replyHint !== undefined && state.slot !== undefined) {
-        return this.plan({ type: "reply", reply: intent.replyHint });
-      }
-
       const nextFlow = config.flows.getByIntent(intent.intent);
 
       if (nextFlow !== undefined) {
@@ -219,7 +221,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     context: RuntimeContext,
     slotName: string,
     state: FlowDefinition["states"][string],
-    replyHint: string | undefined
+    replyHint: ReplyHint | undefined
   ): string {
     if ((context.temp.userSignal?.signals ?? []).some((signal) => signal === "slot_avoidance" || signal === "disengagement")) {
       recordSlotIgnored(context.session.policyState, slotName);
@@ -233,10 +235,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
     recordSlotAsked(context.session.policyState, slotName);
     if (decision.decision === "explain_and_ask" && state.slotPolicy?.reasonRequired !== undefined) {
-      return `${state.slotPolicy.reasonRequired}${replyHint ?? state.prompt ?? `请提供 ${slotName}。`}`;
+      return `${state.slotPolicy.reasonRequired}${this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`}`;
     }
 
-    return replyHint ?? state.prompt ?? `请提供 ${slotName}。`;
+    return this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`;
+  }
+
+  private matchingHint(context: RuntimeContext, replyHint: ReplyHint | undefined, slotName: string): string | undefined {
+    return context.temp.toolAttempted !== true && isSafeReplyHint(replyHint, slotName) ? replyHint?.text : undefined;
   }
 
   private startPolicyFlow(

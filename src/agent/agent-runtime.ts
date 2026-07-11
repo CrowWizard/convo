@@ -1,5 +1,6 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 import type { PolicyDecision } from "../policy/policy-decision.js";
+import type { ReplyHint } from "../intent/intent-recognition-adapter.js";
 
 export type AgentDecision =
   | { type: "update_slots"; flowName: string; slots: Record<string, unknown> }
@@ -10,7 +11,7 @@ export type AgentDecision =
       intent: string;
       confidence: number;
       initialSlots?: Record<string, unknown>;
-      replyHint?: string;
+      replyHint?: ReplyHint;
       secondaryIntents?: string[];
     }
   | {
@@ -21,7 +22,7 @@ export type AgentDecision =
       confidence: number;
       currentFlowSlots: Record<string, unknown>;
       targetFlowSlots: Record<string, unknown>;
-      replyHint?: string;
+      replyHint?: ReplyHint;
     }
   | { type: "continue_flow"; flowName: string }
   | { type: "resume_flow" }

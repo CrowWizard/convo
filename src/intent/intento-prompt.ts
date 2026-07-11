@@ -91,7 +91,8 @@ If you can identify a likely intent (even with incomplete data), use:
   "output": {
     "intent_code": "code of the recognized intent",
     "data": "an object containing the extracted data attributes for the recognized intent as key-value pairs (use attribute IDs as keys). If no value available for a data attribute, use null. If the user corrects a previously provided value, use the new corrected value.",
-    "reply_hint": "a short, friendly reply in the user's language asking for the next missing piece of information, or a brief confirmation if all data is complete. Write like a real person in a one-on-one chat, not like a scripted AI assistant. Avoid formal customer-service phrases, robotic wording, over-explaining, and list-style answers. For Chinese Taobao-style conversations, use concise natural phrasing such as 亲, 哈, 帮你看下, and keep it to one sentence when possible."
+    "reply_hint": "optional. A short, friendly rewrite that asks only for one missing data attribute. It must not ask for or switch to any other attribute. Omit it when no attribute needs to be requested. Write like a real person in a one-on-one chat and keep it to one sentence when possible.",
+    "reply_hint_slot": "required when reply_hint is present. The exact data attribute ID asked by reply_hint. Omit both fields when you cannot identify the next attribute."
   }
 }
 

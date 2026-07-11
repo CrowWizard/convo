@@ -17,9 +17,11 @@ import {
   tenantIntentVersions,
   tenantProviderConfigs,
   tenantToolDefinitions,
-  tenants
+  tenants,
+  products
 } from "../../db/schema/index.js";
 import { flowDefinitionSchema, type FlowDefinition } from "../../flow/flow-types.js";
+import { createRecommendedServiceFlows } from "../../flow/recommended-service-flow-factory.js";
 import type { RuntimeService } from "../../runtime/runtime.service.js";
 import { createBuiltInTools } from "../../tools/built-in-tools.js";
 
@@ -62,6 +64,7 @@ const tenantSaveInputSchema = z.object({
 }).strict();
 
 const flowCreateInputSchema = z.object({ name: z.string().min(1), yaml: z.string().min(1) }).strict();
+const emptyBodySchema = z.object({}).strict();
 const flowSaveInputSchema = z.object({ yaml: z.string().min(1) }).strict();
 const flowValidateInputSchema = z.object({ yaml: z.string().min(1) }).strict();
 const flowRevertInputSchema = z.object({ version: z.number().int().positive() }).strict();
@@ -516,6 +519,59 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
       ? await db.select().from(tenantFlowVersions).orderBy(desc(tenantFlowVersions.updatedAt))
       : await db.select().from(tenantFlowVersions).where(eq(tenantFlowVersions.tenantId, tenantId)).orderBy(desc(tenantFlowVersions.updatedAt));
     return summarizeFlows(rows);
+  }));
+
+  app.post("/api/admin/flows/recommended-service-drafts", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    parseBody(emptyBodySchema, request.body);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const tenantRows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    const tenant = requireRow(tenantRows[0], "tenant_not_found", "租户不存在");
+    const productRows = await db.select({
+      category: products.category,
+      attributes: products.attributes
+    }).from(products).where(and(eq(products.tenantId, tenantId), eq(products.status, "active")));
+    const serviceProducts = productRows.flatMap((product) => {
+      const attributes = toRecord(product.attributes);
+      const serviceFields = attributes.serviceFields;
+      const hasServiceFields = Array.isArray(serviceFields) && serviceFields.some((field) =>
+        typeof field === "string" && field.trim().length > 0
+      );
+
+      return attributes.itemType === "service" || hasServiceFields
+        ? [{ category: product.category, serviceFields }]
+        : [];
+    });
+    const generated = createRecommendedServiceFlows({
+      businessContext: toRecord(tenant.settings).businessContext,
+      products: serviceProducts
+    });
+    const existingRows = await db.select({ flowName: tenantFlowVersions.flowName })
+      .from(tenantFlowVersions)
+      .where(eq(tenantFlowVersions.tenantId, tenantId));
+    const existingNames = new Set(existingRows.map((row) => row.flowName));
+    const created: string[] = [];
+    const skipped: string[] = [];
+
+    for (const definition of generated.flows) {
+      if (existingNames.has(definition.name)) {
+        skipped.push(definition.name);
+        continue;
+      }
+      await db.insert(tenantFlowVersions).values({
+        tenantId,
+        flowName: definition.name,
+        version: 1,
+        status: "draft",
+        definition
+      });
+      created.push(definition.name);
+    }
+
+    reply.status(201);
+    return { created, skipped, source: generated.source, warnings: generated.warnings };
   }));
 
   app.post("/api/admin/flows", route(async (request, reply) => {

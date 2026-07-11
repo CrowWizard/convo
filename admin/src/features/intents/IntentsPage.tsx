@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { TestResultCard } from "@/components/test-result";
 import { Plus, Route, Save, Trash2, PlayCircle } from "lucide-react";
 import type { IntentRecognizeResult } from "@/lib/contracts";
+import { appendIntentRule } from "./intent-rules";
 
 export function IntentsPage() {
   const { activeTenantId } = useActiveTenant();
@@ -157,10 +158,7 @@ function IntentRulesCard({
         </div>
         <Button
           variant="outline" size="sm"
-          onClick={() => onRules([
-            ...routing.rules,
-            { id: crypto.randomUUID(), intent: "", adapter: "intento", examples: [], replyHint: undefined }
-          ])}
+          onClick={() => onRules(appendIntentRule(routing.rules))}
         >
           <Plus size={14} /> 新增规则
         </Button>

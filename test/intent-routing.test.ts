@@ -58,7 +58,8 @@ describe("intent routing", () => {
             output: {
               intent_code: "service_inquiry",
               data: {},
-              reply_hint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+              reply_hint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？",
+              reply_hint_slot: "area_size"
             }
           })
         }
@@ -80,7 +81,10 @@ describe("intent routing", () => {
 
       expect(result).toMatchObject({
         intent: "service_price_inquiry",
-        replyHint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？"
+        replyHint: {
+          text: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？",
+          slot: "area_size"
+        }
       });
       expect(result?.candidates?.map((candidate) => candidate.intent)).toEqual([
         "service_price_inquiry",

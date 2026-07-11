@@ -63,6 +63,7 @@ export class ToolLoop {
 
   private async executeToolStep(flow: FlowDefinition, context: RuntimeContext, result: Extract<FsmAdvanceResult, { type: "tool" }>): Promise<string | undefined> {
     const toolCallId = this.dependencies.eventRecorder.createToolCallId();
+    context.temp.toolAttempted = true;
     if (result.policy?.commercialClaim !== undefined) context.temp.commercialAttempted = true;
     const input = this.resolveToolInput(result.input, context);
     const allowedTools = result.policy?.allowedTools ?? [result.toolName];
@@ -286,16 +287,30 @@ export class ToolLoop {
     const resolved: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(input)) {
-      if (typeof value === "string" && value.startsWith("$slots.")) {
-        const slotName = value.slice("$slots.".length);
-        const slotValue = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
-
-        if (slotValue !== undefined && slotValue !== null) {
-          resolved[key] = slotValue;
-        }
-      } else if (value !== undefined && value !== null) {
-        resolved[key] = value;
+      if (typeof value !== "string") {
+        if (value !== undefined && value !== null) resolved[key] = value;
+        continue;
       }
+
+      const references = [...value.matchAll(/\$slots\.([A-Za-z0-9_]+)/g)];
+      if (references.length === 0) {
+        resolved[key] = value;
+        continue;
+      }
+
+      const slotValues = references.map((match) => {
+        const slotName = match[1] ?? "";
+        return context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
+      });
+      if (slotValues.some((slotValue) => slotValue === undefined || slotValue === null)) continue;
+
+      if (references.length === 1 && references[0]?.[0] === value) {
+        resolved[key] = slotValues[0];
+        continue;
+      }
+
+      let index = 0;
+      resolved[key] = value.replace(/\$slots\.([A-Za-z0-9_]+)/g, () => String(slotValues[index++]));
     }
 
     return resolved;

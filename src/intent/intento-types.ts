@@ -30,6 +30,15 @@ export const IntentRecognizedOutputSchema = z.object({
     intent_code: z.string(),
     data: z.record(z.string(), z.unknown()),
     reply_hint: z.string().optional(),
+    reply_hint_slot: z.string().optional()
+  }).superRefine((output, context) => {
+    if ((output.reply_hint === undefined) === (output.reply_hint_slot === undefined)) return;
+
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "reply_hint 与 reply_hint_slot 必须同时提供",
+      path: output.reply_hint === undefined ? ["reply_hint"] : ["reply_hint_slot"]
+    });
   }),
 });
 

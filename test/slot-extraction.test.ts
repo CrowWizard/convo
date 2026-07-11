@@ -30,4 +30,46 @@ describe("SlotManager", () => {
     expect(slots).toEqual({ orderId: "AB-123", email: "user@example.com", phone: "13800138000" });
     expect(manager.missingSlots(["orderId", "usage_scenario"], { orderId: "AB-123", usage_scenario: null })).toEqual(["usage_scenario"]);
   });
+
+  it("separates service region from detailed address", async () => {
+    const manager = new SlotManager();
+
+    await expect(manager.extractSlots("上海市浦东新区", ["service_region", "service_address"]))
+      .resolves.toEqual({ service_region: "上海市浦东新区" });
+    await expect(manager.extractSlots("上海市浦东新区高桥小区301室", ["service_region", "service_address"]))
+      .resolves.toEqual({ service_region: "上海市浦东新区" });
+    await expect(manager.extractSlots(
+      "上海市浦东新区高桥小区301室",
+      ["service_region", "service_address"],
+      "service_address"
+    )).resolves.toEqual({
+      service_region: "上海市浦东新区",
+      service_address: "上海市浦东新区高桥小区301室"
+    });
+    await expect(manager.extractSlots("昆山可以上门么", ["service_region"]))
+      .resolves.toEqual({ service_region: "昆山" });
+  });
+
+  it("仅在当前槽位明确询问时提取敏感服务信息", async () => {
+    const manager = new SlotManager();
+    const text = "上海浦东高桥小区301室，电话13000000001";
+
+    await expect(manager.extractSlots(text, ["service_region", "service_address", "contact_info"]))
+      .resolves.toEqual({ service_region: "上海" });
+    await expect(manager.extractSlots(text, ["service_address", "contact_info"], "service_address"))
+      .resolves.toEqual({ service_address: text });
+    await expect(manager.extractSlots(text, ["service_address", "contact_info"], "contact_info"))
+      .resolves.toEqual({ contact_info: "13000000001" });
+  });
+
+  it("识别预约确认的明确肯定和否定", async () => {
+    const manager = new SlotManager();
+
+    await expect(manager.extractSlots("好的，继续预约", ["appointment_confirmation"], "appointment_confirmation"))
+      .resolves.toEqual({ appointment_confirmation: true });
+    await expect(manager.extractSlots("暂不预约", ["appointment_confirmation"], "appointment_confirmation"))
+      .resolves.toEqual({ appointment_confirmation: false });
+    await expect(manager.extractSlots("我再考虑一下", ["appointment_confirmation"], "appointment_confirmation"))
+      .resolves.toEqual({});
+  });
 });
