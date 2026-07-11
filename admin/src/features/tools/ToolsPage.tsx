@@ -202,6 +202,7 @@ function ToolDialog({
         </FieldGroup>
         <div className="rounded-md border border-border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
           Input Schema 用来声明 Flow 调用这个 Tool 时必须传哪些字段。常用字段：`type: object`、`required`、`properties`、字段 `type`、`description`。
+          运行时配置里的 `replyField` 仅保留旧版兼容；新 Tool 应优先返回结构化字段，并由 Flow policy 与 renderer 生成客户回复。
         </div>
         {save.error ? <p className="text-destructive text-xs">{save.error.message}</p> : null}
       </div>

@@ -1,0 +1,37 @@
+id: conversation-rhythm
+version: 1
+mode: realtime
+kind: supporting
+priority: 30
+triggers:
+  intents: []
+  keywords:
+    - 嗯
+    - 好
+    - 行
+    - 快点
+    - 赶紧
+requiredContext: []
+stateReads:
+  - session.policyState.rhythm
+stateWrites:
+  - session.policyState.rhythm
+defaultAction: summarize_concern
+actionRules: []
+allowedActions:
+  - summarize_concern
+  - stop_asking_slot
+allowedTools: []
+constraints:
+  - 只能缩短回复
+  - 只能减少问题数
+  - 不得放宽商业安全约束
+lifecycle:
+  maxTurns: 3
+rendererHints:
+  tone: calm
+  length: short
+  maxSentences: 1
+  fallbackReplies:
+    summarize_concern: 我先简短处理重点。
+    stop_asking_slot: 我先不继续追问。

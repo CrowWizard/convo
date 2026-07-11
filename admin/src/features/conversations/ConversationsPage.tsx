@@ -94,6 +94,8 @@ function EventStream({ conversationId }: { conversationId: string }) {
           <option value="intent">意图识别</option>
           <option value="flow">Flow 转移</option>
           <option value="tool">Tool 调用</option>
+          <option value="policy">Policy 决策</option>
+          <option value="state">状态更新</option>
         </Select>
       </div>
       {loading ? <LoadingState /> : error ? <ErrorState error={error} onRetry={reload} /> : (
@@ -102,11 +104,12 @@ function EventStream({ conversationId }: { conversationId: string }) {
             {data
               ?.filter((e) => filter === "all" || e.kind.includes(filter))
               .map((e) => (
-                <li key={e.id} className="rounded-md border border-border bg-card p-3">
+                 <li key={e.id} className="rounded-md border border-border bg-card p-3">
                   <div className="flex items-center justify-between gap-2 pb-2">
                     <Badge variant="outline">{e.kind}</Badge>
                     <span className="text-xs text-muted-foreground">{e.createdAt}</span>
                   </div>
+                  <EventSummary event={e} />
                   <JsonView value={e.payload} />
                 </li>
               ))}
@@ -115,4 +118,68 @@ function EventStream({ conversationId }: { conversationId: string }) {
       )}
     </div>
   );
+}
+
+function EventSummary({ event }: { event: ConversationEvent }) {
+  const payload = event.payload;
+  const turnId = stringValue(payload.turnId);
+  const decisionId = stringValue(payload.decisionId);
+  const toolCallId = stringValue(payload.toolCallId);
+  const summary = summarizeEvent(event);
+
+  return (
+    <div className="mb-2 rounded-md border border-border bg-muted/30 p-2 text-xs text-muted-foreground">
+      <div className="text-foreground">{summary}</div>
+      <div className="mt-1 flex flex-wrap gap-2 font-mono">
+        {turnId ? <span>turn:{turnId.slice(0, 8)}</span> : null}
+        {decisionId ? <span>decision:{decisionId.slice(0, 8)}</span> : null}
+        {toolCallId ? <span>tool:{toolCallId.slice(0, 8)}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function summarizeEvent(event: ConversationEvent): string {
+  const payload = event.payload;
+
+  if (event.kind === "policy_decided") {
+    const stage = stringValue(payload.stage) ?? "unknown";
+    const action = stringValue(payload.action) ?? "unknown";
+    const skill = stringValue(payload.primarySkill);
+    const requestedTools = stringArrayValue(payload.requestedTools);
+    const suffix = requestedTools.length > 0 ? ` · requestedTools=${requestedTools.join(",")}` : "";
+    return `Policy ${stage}: ${action}${skill ? ` · skill=${skill}` : ""}${suffix}`;
+  }
+
+  if (event.kind.startsWith("tool_")) {
+    return `Tool ${event.kind.replace("tool_", "")}: ${stringValue(payload.toolName) ?? "unknown"}`;
+  }
+
+  if (event.kind === "state_transition") {
+    return `Flow ${stringValue(payload.flowName) ?? "unknown"} -> ${stringValue(payload.stateName) ?? "unknown"}`;
+  }
+
+  if (event.kind === "state_updated") {
+    const changes = Array.isArray(payload.changes) ? payload.changes.length : 0;
+    return `State updated: ${changes} change${changes === 1 ? "" : "s"}`;
+  }
+
+  if (event.kind === "slot_updated") {
+    const slots = isRecord(payload.slots) ? Object.keys(payload.slots) : [];
+    return `Slots: ${slots.join(", ") || "none"}`;
+  }
+
+  return event.kind;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function stringArrayValue(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

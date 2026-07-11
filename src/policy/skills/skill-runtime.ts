@@ -11,6 +11,7 @@ import {
   type PriceNegotiationPolicy,
   type TrustBuildingPolicy
 } from "./tenant-skill-policy.js";
+import { empathyLifecycle } from "./skill-lifecycle.js";
 
 const MAX_REPLY_SENTENCES = 2;
 const MAX_REPLY_QUESTIONS = 1;
@@ -37,7 +38,8 @@ export class SkillRuntime {
     const primary = matches.find((skill) => skill.kind === "primary");
     const supporting = matches.filter((skill) => skill.kind === "supporting");
     const policies = getConversationSkillPolicies(context.tenant.settings);
-    const actionSource = primary ?? this.supportingActionSource(supporting, context, policies.trustBuilding);
+    const actionSource = this.primaryActionSource(primary, matches, context, policies.trustBuilding) ??
+      this.supportingActionSource(supporting, context, policies.trustBuilding);
 
     if (actionSource === undefined) return undefined;
 
@@ -48,17 +50,22 @@ export class SkillRuntime {
         : this.resolveManifestAction(actionSource, context);
     const replyParts = this.replyParts(resolved.reply, actionSource, supporting, context);
     const deterministicReply = normalizeReply(replyParts);
+    const responseStrategy: ConversationResponseStrategy = this.responseStrategy(primary, supporting);
+    const statePatch = this.statePatch(resolved.action, actionSource, context);
 
     const decision: PolicyDecision = {
-      primarySkill: primary?.id ?? null,
+      primarySkill: actionSource.kind === "primary" ? actionSource.id : primary?.id ?? null,
       supportingSkills: supporting.map((skill) => skill.id),
       suspendSkills: this.suspendedSkillIds(matches, actionSource),
       action: resolved.action,
+      requestedTools: [...actionSource.allowedTools],
       allowedTools: [...actionSource.allowedTools],
       constraints: unique(matches.flatMap((skill) => skill.constraints)),
       rendererHints: this.mergeRendererHints(primary, supporting),
       deterministicReply,
       replyParts,
+      responseStrategy,
+      safetyConstraints: unique(matches.flatMap((skill) => skill.constraints)),
       reasonCodes: [
         ...matches.map((skill) => `skill_trigger:${skill.id}`),
         ...resolved.reasonCodes
@@ -66,6 +73,7 @@ export class SkillRuntime {
     };
 
     if (resolved.targetIntent !== undefined) decision.targetIntent = resolved.targetIntent;
+    if (statePatch !== undefined) decision.statePatch = statePatch;
     return decision;
   }
 
@@ -76,23 +84,46 @@ export class SkillRuntime {
   ): ResolvedSkillAction {
     const requestCount = numberState(context, "skills.priceNegotiation.requestCount");
     const subjectKey = readConfiguredSlot(context, policy?.subjectKeySlot);
+    const signals = context.temp.userSignal?.signals ?? [];
+    const negotiationStage = stringState(context, "skills.priceNegotiation.negotiation.stage");
+    const hasSignalInput = signals.length > 0;
 
     if (policy?.requiredSubject !== false && policy?.subjectKeySlot !== undefined && subjectKey === undefined) {
       return this.replyFor(skill, "label_then_probe", ["price_subject_missing"]);
     }
 
+    if (hasSignalInput && signals.includes("competitor_compare")) {
+      return this.replyFor(skill, "ask_competitor_context", ["price_competitor_context_required"]);
+    }
+
+    if (hasSignalInput && signals.includes("budget_probe") && !signals.includes("purchase_intent")) {
+      return this.replyFor(skill, "ask_quantity", ["price_quantity_required_before_lowest"]);
+    }
+
+    if (hasSignalInput && signals.includes("disengagement")) {
+      return this.replyFor(skill, "hold_price", ["price_user_disengaged"]);
+    }
+
+    if (requestCount >= 3 || negotiationStage === "firm_hold") {
+      return this.replyFor(skill, "offer_alternative", ["price_repeated_firm_hold"], policy?.alternativeIntent);
+    }
+
     switch (policy?.strategy) {
       case "tool_authority":
-        return this.replyFor(skill, "check_price_authority", ["price_authority_tool_required"], policy.targetIntent);
+        return !hasSignalInput || signals.includes("purchase_intent")
+          ? this.replyFor(skill, "check_price_authority", ["price_authority_tool_required"], policy.targetIntent)
+          : this.replyFor(skill, "ask_budget", ["price_budget_required_before_authority"]);
       case "business_evaluation":
-        return this.replyFor(skill, "request_business_evaluation", ["price_business_evaluation_required"], policy.targetIntent);
+        return !hasSignalInput || signals.includes("purchase_intent")
+          ? this.replyFor(skill, "request_business_evaluation", ["price_business_evaluation_required"], policy.targetIntent)
+          : this.replyFor(skill, "ask_budget", ["price_budget_required_before_evaluation"]);
       case "human_only":
         return this.replyFor(skill, "handoff_to_human", ["price_human_required"], policy.targetIntent);
       case "fixed_price":
         return this.replyFor(skill, "hold_price", ["price_policy_fixed"]);
       case "listed_price_only":
-        return requestCount >= 3
-          ? this.replyFor(skill, "offer_alternative", ["price_listed_only_repeated"] , policy.alternativeIntent)
+        return signals.includes("price_objection") && requestCount <= 1
+          ? this.replyFor(skill, "acknowledge_price_concern", ["price_listed_only_acknowledge"])
           : this.replyFor(skill, "hold_price", ["price_listed_only"]);
       case undefined:
         return this.resolveManifestAction(skill, context);
@@ -173,7 +204,7 @@ export class SkillRuntime {
   ): string[] {
     const empathy = supporting.find((skill) => skill.id === "empathy");
     const factualTrustReply = actionSource.id === "trust-building" && classifyTrustQuestion(context.message.message) !== undefined;
-    const recentlyUsedEmpathy = recentEmpathyWasUsed(context);
+    const recentlyUsedEmpathy = empathyLifecycle(context).shouldSuspend;
 
     if (empathy === undefined || actionSource.id === "empathy" || factualTrustReply || recentlyUsedEmpathy) {
       return [mainReply];
@@ -197,6 +228,20 @@ export class SkillRuntime {
     }
 
     return supporting[0];
+  }
+
+  private primaryActionSource(
+    primary: SkillManifest | undefined,
+    matches: SkillManifest[],
+    context: RuntimeContext,
+    trustPolicy: TrustBuildingPolicy | undefined
+  ): SkillManifest | undefined {
+    const trust = matches.find((skill) => skill.id === "trust-building");
+    if (trust !== undefined && classifyTrustQuestion(context.message.message) !== undefined) {
+      if (trustPolicy !== undefined || primary?.id === "price-negotiation") return trust;
+    }
+
+    return primary;
   }
 
   private suspendedSkillIds(matches: SkillManifest[], actionSource: SkillManifest): string[] {
@@ -237,6 +282,38 @@ export class SkillRuntime {
         primary?.rendererHints.avoidAbsoluteClaims === true
     };
   }
+
+  private responseStrategy(primary: SkillManifest | undefined, supporting: SkillManifest[]): ConversationResponseStrategy {
+    const hints = this.mergeRendererHints(primary, supporting);
+    return {
+      tone: toneFromHint(hints.tone),
+      maxSentences: sentenceLimit(hints.maxSentences),
+      maxQuestions: 1,
+      shouldSoundHuman: true,
+      avoidPhrases: hints.avoidAbsoluteClaims === true ? ["保证", "一定", "最低"] : []
+    };
+  }
+
+  private statePatch(
+    action: ConversationAction,
+    actionSource: SkillManifest,
+    context: RuntimeContext
+  ): PolicyDecision["statePatch"] {
+    const patch: NonNullable<PolicyDecision["statePatch"]> = {};
+
+    if (actionSource.id === "price-negotiation") {
+      patch.incrementPriceRequestCount = true;
+      if ((context.temp.userSignal?.signals ?? []).includes("disengagement")) patch.pauseActiveSlot = true;
+    }
+
+    if (action === "stop_asking_slot" || (context.temp.userSignal?.signals ?? []).includes("slot_avoidance")) {
+      const activeSlot = context.session.activeFlow?.currentState;
+      if (activeSlot !== undefined) patch.pauseActiveSlot = true;
+    }
+
+    if (action === "handoff_to_human" || action === "handoff_evidence_conflict") patch.setHandoffPending = true;
+    return Object.keys(patch).length === 0 ? undefined : patch;
+  }
 }
 
 type ResolvedSkillAction = {
@@ -245,6 +322,8 @@ type ResolvedSkillAction = {
   targetIntent?: string;
   reasonCodes: string[];
 };
+
+type ConversationResponseStrategy = NonNullable<PolicyDecision["responseStrategy"]>;
 
 function normalizeReply(parts: string[]): string {
   const reply = parts.map((part) => part.trim()).filter(Boolean).join("");
@@ -262,20 +341,30 @@ function normalizeReply(parts: string[]): string {
   return reply;
 }
 
-function recentEmpathyWasUsed(context: RuntimeContext): boolean {
-  const value = readContextPath(context, "session.policyState.skills.empathy.lastUsedAt");
-  if (typeof value !== "string") return false;
-  const timestamp = Date.parse(value);
-  return !Number.isNaN(timestamp) && Date.now() - timestamp < 10 * 60 * 1000;
-}
-
 function numberState(context: RuntimeContext, path: string): number {
   const value = readContextPath(context, `session.policyState.${path}`);
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function stringState(context: RuntimeContext, path: string): string | undefined {
+  const value = readContextPath(context, `session.policyState.${path}`);
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
 function numberHint(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function toneFromHint(value: unknown): "casual" | "warm" | "firm" | "professional" {
+  if (value === "warm") return "warm";
+  if (value === "calm") return "professional";
+  if (value === "confident") return "firm";
+  return "professional";
+}
+
+function sentenceLimit(value: unknown): 1 | 2 | 3 {
+  if (value === 1 || value === 2 || value === 3) return value;
+  return 2;
 }
 
 function readContextPath(context: RuntimeContext, path: string): unknown {

@@ -99,9 +99,26 @@ export type AuthMe = z.infer<typeof authMeSchema>;
 export const flowStateDefinitionSchema = z.object({
   slot: z.string().min(1).optional(),
   prompt: z.string().min(1).optional(),
+  slotPolicy: z.object({
+    required: z.boolean().optional(),
+    sensitivity: z.enum(["low", "medium", "high"]).optional(),
+    alternatives: z.array(z.string().min(1)).optional(),
+    canSkip: z.boolean().optional(),
+    reasonRequired: z.string().min(1).optional()
+  }).strict().optional(),
   next: z.string().min(1).optional(),
   transitions: z.record(z.string().min(1)).optional(),
   tool: z.object({ name: z.string().min(1), input: z.record(z.unknown()) }).optional(),
+  policy: z.object({
+    skillIds: z.array(z.string().min(1)).default([]),
+    allowedTools: z.array(z.string().min(1)).optional(),
+    action: z.string().min(1).optional(),
+    style: z.string().min(1).optional(),
+    constraints: z.array(z.string().min(1)).optional(),
+    riskLevel: z.enum(["low", "medium", "high"]).optional(),
+    commercialClaim: z.enum(["listed_price", "customer_quote", "discount_offer", "lowest_price", "stock_commitment", "delivery_commitment"]).optional(),
+    subjectKeySlot: z.string().min(1).optional()
+  }).strict().optional(),
   terminal: z.boolean().default(false)
 });
 

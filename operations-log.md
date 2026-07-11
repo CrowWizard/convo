@@ -186,6 +186,21 @@
 | 2026-07-02 11:22 CST | 验证无效租户上下文修复 | `pnpm run typecheck`（admin）、`pnpm run build`（admin）、`pnpm run build`（根目录后端 TypeScript）均通过。 |
 | 2026-07-02 11:53 CST | 优化意图试运行短句匹配 | 后台意图试运行由单向包含改为标准化文本后的双向包含和公共短语匹配，避免“你们怎么收费”和“这个怎么收费”这类中文短句因前缀不同无法命中。 |
 | 2026-07-02 11:53 CST | 验证意图试运行短句匹配 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
+| 2026-07-11 12:40 CST | 实施 Human Conversation Policy Runtime 第一批增强 | 已新增 UserSignal Detector、ConversationRhythmState、SlotPolicy、价格谈判 negotiation 子状态和 pending handoff 双层 freeze；Signal 仅作为策略输入，不授权 Tool 或商业结论；SlotPolicy 仅调整缺槽位追问，不绕过 Flow/FSM。 |
+| 2026-07-11 12:40 CST | 补充 Human Conversation Policy 行为测试 | 新增 Signal 检测测试，补充 pending handoff 普通问题放行/商业冻结、槽位回避停止机械追问、谈判实体写入和 handoff freeze 状态断言。 |
+| 2026-07-11 12:41 CST | 验证 Human Conversation Policy 增强 | `npm run build` 通过；`npm run test:run` 通过，21 个测试文件、193 个测试全部通过；`git diff --check` 通过。 |
+| 2026-07-11 13:11 CST | 继续实施 Human Conversation Policy Runtime 后续增强 | 已抽离 `SafetyRenderer` 与 `HumanStyleRenderer`，商业 Tool 回复改由 SafetyRenderer 生成安全计划；新增 `SkillLifecycle` 基础类型并接入 empathy cooldown/lifecycle 状态；扩展 `PolicyDecision` 可选 `responseStrategy/statePatch/safetyConstraints`。 |
+| 2026-07-11 13:11 CST | 新增 Conversation Skill manifest | 已新增 `polite-slot-filling`、`smalltalk-redirect`、`emotion-recovery`、`conversation-rhythm`、`intent-switching` 五个 Skill manifest，并扩展 Skill schema 的可选 lifecycle 字段；Supporting Skill 继续禁止 Tool 权限。 |
+| 2026-07-11 13:12 CST | 验证后续增强 | `npm run build` 通过；`npm run test:run` 通过，22 个测试文件、196 个测试全部通过；`git diff --check` 通过。 |
+| 2026-07-11 13:20 CST | 补齐价格协商与 Skill 生命周期行为闭环 | 已扩展价格协商细粒度 action：`acknowledge_price_concern`、`ask_budget`、`ask_quantity`、`ask_competitor_context`、`explain_value`；竞品价只询问上下文不跟价，高购买意向才触发核价 Flow；price/trust lifecycle 支持 active/suspended/exited 状态写入。 |
+| 2026-07-11 13:21 CST | 补充 Human Conversation Policy 关键行为测试 | 新增竞品不跟价、明确购买意向核价、连续砍价 firm hold、用户“算了”退出价格 lifecycle、信任问题打断价格 Skill 并暂停等测试。 |
+| 2026-07-11 13:21 CST | 验证价格协商与生命周期补齐 | `npm run build` 通过；`npm run test:run` 通过，22 个测试文件、201 个测试全部通过；`git diff --check` 通过。 |
+| 2026-07-11 13:24 CST | 完成新增 Skill runtime 行为整合 | 测试 runtime 已加载 Conversation Skills；active Flow 中信任旁路问题可由 Trust Skill 回复后通过 `resume_flow` 恢复原 Flow；polite-slot-filling 只通过 SlotPolicy 调整追问，不抢占 active Flow；smalltalk 不抢占已发布 greeting Flow。 |
+| 2026-07-11 13:25 CST | 补充端到端恢复与节奏测试 | 新增信任旁路问题回答后恢复退货 Flow、用户不耐烦时停止追问且不输出问题的端到端测试。 |
+| 2026-07-11 13:25 CST | 验证新增 Skill runtime 整合 | `npm run build` 通过；`npm run test:run` 通过，22 个测试文件、203 个测试全部通过；`git diff --check` 通过。 |
+| 2026-07-11 13:30 CST | 收敛 ConversationPolicyDecision 状态补丁与回复渲染 | `SkillRuntime` 已输出 `statePatch`，`StateTracker.applyPolicyDecision` 集中应用 paused slot、ignored slot 和 pending handoff 补丁；非商业 Skill 确定性回复通过 `SafetyRenderer.planPolicyReply` 与 `HumanStyleRenderer` 校验后返回。 |
+| 2026-07-11 13:31 CST | 补充 statePatch 与策略渲染测试 | 新增 active slot pause statePatch 应用断言，以及 policy reply safe plan 生成测试。 |
+| 2026-07-11 13:31 CST | 验证策略补丁与渲染收敛 | `npm run build` 通过；`npm run test:run` 通过，22 个测试文件、205 个测试全部通过；`git diff --check` 通过。 |
 | 2026-07-02 11:58 CST | 补强意图试运行关键词匹配 | 后台意图试运行新增上门、收费、服务范围、病虫防治等中文关键词组匹配，覆盖“昆山可以上门么”和“能上门吗/可以上门吗”这类地区加服务范围问法。 |
 | 2026-07-02 11:58 CST | 验证意图试运行关键词匹配 | `pnpm run build`（根目录后端 TypeScript）、`pnpm run typecheck`（admin）、`pnpm run build`（admin）均通过。 |
 | 2026-07-02 13:33 CST | 新增一键生成服务 Flow | 流程列表新增“一键生成服务 Flow”按钮，按当前租户创建 `service_inquiry` 与 `service_request` 两个推荐草稿；已存在的同名 Flow 会跳过，避免覆盖用户配置。 |
@@ -290,3 +305,13 @@
 | 2026-07-11 00:35 CST | 将 Conversation Skills 升级为商户数据驱动策略 | 新增通用 `CommercialEvidence`/`CommercialResolution`，区分 Catalog 商品标价、SKU 当前价、租户 Tool 客户报价/优惠、业务评估和人工待处理；租户通过 `settings.conversationSkillPolicies`、Flow `policy` 与 HTTP Tool `evidenceMapping` 配置差异，核心代码不保存商户价格、折扣或行业规则。 |
 | 2026-07-11 00:35 CST | 闭环商业证据、组合仲裁与人工门禁 | 新增 `getProductById` 和生产 `query_product_price` Flow；商业 Flow 强制 allowlist、claim 和 subject，忽略 Tool 自由价格 reply；价格/Trust Primary 可在普通或活跃 Flow 中仲裁，Empathy 只作 Supporting；冲突写入可审计 pending handoff 并冻结自动处理。 |
 | 2026-07-11 00:35 CST | 增加 Conversation Skills 场景评测 | 新增商业证据、五类价格策略、Catalog/SKU、HTTP evidence mapping、Trust 分类/过期/商品不匹配/冲突、Empathy 抑制、Flow 中断、pending handoff、replyHint 隔离和配置拒绝测试；全量测试扩展到 20 个文件、182 个用例。 |
+| 2026-07-11 13:44 CST | 收敛 Runtime 工具结果与回复治理 | `ToolExecutor` 不再写入 `context.temp.toolResults`，由 `StateTracker.applyToolResults()` 统一记录工具结果并应用 output mapping；非商业工具 `reply` 进入 `SafetyRenderer.planToolReply()` 与 `HumanStyleRenderer`，未授权金额、优惠、保证类回复安全降级；tenant HTTP `replyField` 回复在策略事件中标记 `legacyToolReplySource=tenant_http_replyField`。 |
+| 2026-07-11 13:44 CST | 验证 Runtime 工具回复治理 | `npm run test:run -- test/runtime-service.test.ts`、`npm run test:run -- test/tool-execution.test.ts`、`npm run test:run -- test/human-policy-rendering.test.ts`、`npm run build`、`git diff --check`、`npm run test:run` 均通过；全量 22 个测试文件、208 个用例通过。 |
+| 2026-07-11 13:56 CST | 补齐 Skill statePatch 与 renderer 覆盖 | `incrementPriceRequestCount` 可由 `StateTracker.applyPolicyDecision()` 集中应用，并通过临时标记避免与消息预更新重复计数；新增 Skill fallback 回复经 Safety/HumanStyle renderer、价格请求计数、忽略槽位 patch 的回归测试。 |
+| 2026-07-11 14:35 CST | 抽取 Runtime Pipeline 低风险边界 | 新增 `ContextBuilder` 负责租户校验、session/user 加载、RuntimeContext 创建和 user signal 注入；新增 `ResponseRenderer` 封装模板渲染、slot 插值、姓氏追问、商业证据渲染和非商业工具 reply 安全判断；`RuntimeService` 改为委托新边界并保留原行为。 |
+| 2026-07-11 14:41 CST | 抽取 Runtime 事件记录边界 | 新增 `EventRecorder` 负责 conversationId 生成复用、底层事件写入、状态更新事件展开和 Flow 状态转移事件记录；`RuntimeService` 保留 policy payload 组装与 allowedTools 判断，事件落库职责改为委托 `EventRecorder`。 |
+| 2026-07-11 15:00 CST | 抽取 Runtime Action 执行边界 | 新增 `ActionExecutor` 执行 `AgentDecision` 与 `AgentPlan`，迁移 start/interrupt/continue/resume/clear Flow、slot 更新和 knowledge 调用；`RuntimeService` 保留 ToolLoop/商业证据/事件 payload 组装，并通过 `runActiveFlow` 回调连接下一阶段 ToolLoop 拆分。 |
+| 2026-07-11 15:10 CST | 抽取 Runtime ToolLoop 边界 | 新增 `ToolLoop` 承载 FSM 循环、工具权限、工具执行失败隔离、工具结果入状态、非商业/商业 after-tool 回复决策、Flow 完成和坏工具 Flow 停止；`RuntimeService` 仅保留策略事件摘要和 allowedTools 查询，阶段 B Runtime Pipeline 拆分完成。 |
+| 2026-07-11 15:14 CST | 正式化 PolicyDecision 工具声明语义 | `PolicyDecision` 新增 `requestedTools`，保留 `allowedTools` 为 legacy alias；`policy_decided` 事件记录 `requestedTools`、`statePatchKeys` 和 `responseStrategy` 摘要；新增测试确认 Skill requestedTools 不能绕过 Flow state `policy.allowedTools` 与 `ToolPolicy` 的最终授权边界。 |
+| 2026-07-11 15:20 CST | 完成 Runtime Governance 阶段 D/E | Runtime Flow DSL 与 Admin contract 已同步 `slotPolicy`、`policy.allowedTools`、`commercialClaim`、`subjectKeySlot` 和可选 `action/style/constraints/riskLevel`；事件 payload 新增 `turnId`、`decisionId`、`toolCallId`，不改 DB schema；Admin 会话回放新增 policy/state 筛选、摘要和关联 ID 展示；Tool 表单标记 `replyField` 为 legacy 兼容能力。 |
+| 2026-07-11 15:20 CST | 验证 Runtime Governance 阶段 D/E | `npm run build` 通过；`npm run test:run -- test/fsm-engine.test.ts test/runtime-boundaries.test.ts test/runtime-service.test.ts` 通过；`npm run test:run` 通过，23 个测试文件、219 个用例通过；`npm run build`（admin）通过；`git diff --check` 通过。 |

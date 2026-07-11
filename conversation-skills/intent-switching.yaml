@@ -1,0 +1,40 @@
+id: intent-switching
+version: 1
+mode: realtime
+kind: primary
+priority: 45
+triggers:
+  intents: []
+  keywords:
+    - 顺便问下
+    - 另外
+    - 先问
+    - 回到刚才
+    - 继续刚才
+requiredContext: []
+stateReads:
+  - session.activeFlow
+  - session.flowStack
+stateWrites:
+  - session.flowStack
+defaultAction: interrupt_flow
+actionRules: []
+allowedActions:
+  - interrupt_flow
+  - continue_flow
+  - answer_directly
+allowedTools: []
+constraints:
+  - 必须复用 Flow Stack/FSM
+  - 不得直接调用 Tool
+  - 不得丢弃已收集槽位
+lifecycle:
+  maxTurns: 2
+rendererHints:
+  tone: warm
+  length: short
+  maxSentences: 2
+  fallbackReplies:
+    interrupt_flow: 可以，我先处理您新问的这件事。
+    continue_flow: 我们回到刚才那件事继续。
+    answer_directly: 这个我先直接说明。

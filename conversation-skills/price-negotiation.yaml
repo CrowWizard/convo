@@ -18,11 +18,17 @@ triggers:
     - 贵了
     - 预算不够
     - 砍价
+    - 别人家
+    - 其他家
+    - 算了
+    - 不买了
 requiredContext: []
 stateReads:
   - session.policyState.skills.priceNegotiation.requestCount
   - session.policyState.skills.priceNegotiation.subjectKey
   - session.policyState.skills.priceNegotiation.lastRequestAt
+  - session.policyState.skills.priceNegotiation.negotiation
+  - session.policyState.rhythm.lastUserSignal
 stateWrites:
   - session.policyState.skills.priceNegotiation
 defaultAction: label_then_probe
@@ -31,6 +37,11 @@ actionRules:
     gte: 3
     action: hold_price
 allowedActions:
+  - acknowledge_price_concern
+  - ask_budget
+  - ask_quantity
+  - ask_competitor_context
+  - explain_value
   - label_then_probe
   - check_price_authority
   - request_business_evaluation
@@ -50,6 +61,11 @@ rendererHints:
   maxSentences: 2
   fallbackReplies:
     label_then_probe: 理解您想要更合适的价格，您看的是哪款？
+    acknowledge_price_concern: 理解您觉得价格有压力，我先按已确认信息帮您看可选方案。
+    ask_budget: 理解您想控制预算，方便说下您大概希望控制在什么范围吗？
+    ask_quantity: 价格通常要结合数量确认，您这边预计要多少？
+    ask_competitor_context: 竞品价格我不能直接跟价，您方便说下对方对应的规格和服务条件吗？
+    explain_value: 我先按已确认资料说明差异，不能直接承诺未授权优惠。
     check_price_authority: 我按当前商户配置帮您核对价格条件。
     request_business_evaluation: 这个价格需要结合您提供的条件进一步评估，我先按商户流程帮您处理。
     hold_price: 当前资料只支持现有标价，我不能直接承诺额外优惠。

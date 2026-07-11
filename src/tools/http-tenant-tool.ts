@@ -240,7 +240,7 @@ function normalizeSuccessResult(body: unknown, replyField: string | undefined): 
 
   const mappedReply = getByPath(result, replyField);
   return typeof mappedReply === "string"
-    ? { success: true, ...result, reply: mappedReply }
+    ? { success: true, ...result, reply: mappedReply, legacyToolReplySource: "tenant_http_replyField" }
     : { success: true, ...result };
 }
 

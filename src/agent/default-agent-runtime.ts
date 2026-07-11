@@ -4,6 +4,9 @@ import type { RuntimeContext } from "../runtime/runtime-context.js";
 import type { IntentRecognitionAdapter, IntentRecognitionCandidate } from "../intent/intent-recognition-adapter.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import type { PolicyDecision } from "../policy/policy-decision.js";
+import { buildSlotState, decideSlotPolicy, recordSlotAsked, recordSlotIgnored } from "../policy/slots/slot-policy.js";
+import { defaultConversationRhythmState, type ConversationRhythmState } from "../policy/rhythm/conversation-rhythm.js";
+import { userSignalSchema } from "../policy/signals/user-signal.js";
 import type { SkillRuntime } from "../policy/skills/skill-runtime.js";
 import {
   StaticTenantRuntimeConfigResolver,
@@ -12,12 +15,16 @@ import {
 } from "../runtime/tenant-runtime-config.js";
 import { createSalesOpeningReply, type CustomerChatProvider } from "./customer-chat-provider.js";
 import type { AgentDecision, AgentPlan, AgentRuntime } from "./agent-runtime.js";
+import { SafetyRenderer } from "../policy/rendering/safety-renderer.js";
+import { HumanStyleRenderer } from "../policy/rendering/human-style-renderer.js";
 
 export class DefaultAgentRuntime implements AgentRuntime {
   private readonly configResolver: TenantRuntimeConfigResolver;
   private readonly slots: SlotManager;
   private readonly customerChat: CustomerChatProvider | undefined;
   private readonly skills: SkillRuntime | undefined;
+  private readonly safetyRenderer = new SafetyRenderer();
+  private readonly humanStyleRenderer = new HumanStyleRenderer();
 
   public constructor(
     configResolver: TenantRuntimeConfigResolver,
@@ -71,11 +78,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const policyPlan = this.startPolicyFlow(policy, config);
 
     if (this.isHighPriorityPolicy(policy)) {
+      if (this.shouldLetIntentFlowHandlePolicy(policy, intent, config)) {
+        // 让已发布 Flow 优先处理明确业务意图，避免闲聊 Skill 抢占正式流程。
+      } else {
       if (policyPlan !== undefined) return policyPlan;
       return this.plan({
         type: "reply",
         reply: await this.createSalesFallbackReply(context, config, policy)
       }, policy);
+      }
     }
 
     if (intent !== undefined) {
@@ -142,8 +153,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
     const policy = this.skills?.decide(context, intent?.intent, state.policy?.skillIds);
     if (this.isHighPriorityPolicy(policy)) {
+      if (policy?.primarySkill === "polite-slot-filling") {
+        // 槽位礼貌策略只通过 SlotPolicy 调整追问，不作为独立回复抢占 active Flow。
+      } else {
       const policyPlan = await this.interruptOrReplyForPolicy(policy, activeFlow.flowName, context, config);
       if (policyPlan !== undefined) return policyPlan;
+      }
     }
 
     const llmSlots = intent?.data ?? {};
@@ -183,7 +198,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const decisions: AgentDecision[] = [{ type: "update_slots", flowName: flow.name, slots: newSlotsFromThisRound }];
 
       if (state.slot !== undefined && (mergedSlots[state.slot] === undefined || mergedSlots[state.slot] === null)) {
-        const reply = intent?.replyHint ?? state.prompt ?? `请提供 ${state.slot}。`;
+        const reply = this.slotReply(context, state.slot, state, intent?.replyHint);
         decisions.push({ type: "reply", reply });
       } else {
         decisions.push({ type: "continue_flow", flowName: flow.name });
@@ -196,8 +211,32 @@ export class DefaultAgentRuntime implements AgentRuntime {
       return this.plan({ type: "continue_flow", flowName: flow.name });
     }
 
-    const reply = intent?.replyHint ?? state.prompt ?? `请提供 ${state.slot}。`;
+    const reply = this.slotReply(context, state.slot, state, intent?.replyHint);
     return this.plan({ type: "reply", reply });
+  }
+
+  private slotReply(
+    context: RuntimeContext,
+    slotName: string,
+    state: FlowDefinition["states"][string],
+    replyHint: string | undefined
+  ): string {
+    if ((context.temp.userSignal?.signals ?? []).some((signal) => signal === "slot_avoidance" || signal === "disengagement")) {
+      recordSlotIgnored(context.session.policyState, slotName);
+    }
+
+    const slotState = buildSlotState(slotName, state, context.session.policyState, context.session.activeFlow?.slots[slotName]);
+    const decision = decideSlotPolicy(slotState, readRhythm(context.session.policyState.rhythm));
+
+    if (decision.decision === "pause_slot_collection" && decision.reply !== undefined) return decision.reply;
+    if (decision.decision === "offer_alternative" && decision.reply !== undefined) return decision.reply;
+
+    recordSlotAsked(context.session.policyState, slotName);
+    if (decision.decision === "explain_and_ask" && state.slotPolicy?.reasonRequired !== undefined) {
+      return `${state.slotPolicy.reasonRequired}${replyHint ?? state.prompt ?? `请提供 ${slotName}。`}`;
+    }
+
+    return replyHint ?? state.prompt ?? `请提供 ${slotName}。`;
   }
 
   private startPolicyFlow(
@@ -239,10 +278,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
       }
     }
 
-    return this.plan({
+    const decisions: AgentDecision[] = [{
       type: "reply",
       reply: await this.createSalesFallbackReply(context, config, policy)
-    }, policy);
+    }];
+    if (this.shouldResumeAfterPolicyReply(policy, context)) decisions.push({ type: "resume_flow" });
+    return policy === undefined ? { decisions } : { decisions, policy };
   }
 
   private isHighPriorityPolicy(policy: PolicyDecision | undefined): boolean {
@@ -250,6 +291,18 @@ export class DefaultAgentRuntime implements AgentRuntime {
       policy?.action === "provide_verified_evidence" ||
       policy?.action === "state_evidence_unavailable" ||
       policy?.action === "handoff_evidence_conflict";
+  }
+
+  private shouldLetIntentFlowHandlePolicy(
+    policy: PolicyDecision | undefined,
+    intent: { intent: string } | undefined,
+    config: TenantAgentRuntimeConfig
+  ): boolean {
+    return policy?.primarySkill === "smalltalk-redirect" && intent !== undefined && config.flows.getByIntent(intent.intent) !== undefined;
+  }
+
+  private shouldResumeAfterPolicyReply(policy: PolicyDecision | undefined, context: RuntimeContext): boolean {
+    return policy?.primarySkill === "trust-building" && context.session.flowStack.length > 0;
   }
 
   private async createSalesFallbackReply(
@@ -267,11 +320,28 @@ export class DefaultAgentRuntime implements AgentRuntime {
       policy
     });
 
-    return reply ?? createSalesOpeningReply(config.defaultAgentName);
+    return this.applyResponseStrategy(reply ?? createSalesOpeningReply(config.defaultAgentName), policy);
   }
 
   private policyFallbackReply(policy: PolicyDecision | undefined): string | undefined {
-    return policy?.deterministicReply;
+    if (policy === undefined) return undefined;
+    const plan = this.safetyRenderer.planPolicyReply(policy);
+    return this.humanStyleRenderer.render(plan).reply;
+  }
+
+  private applyResponseStrategy(reply: string, policy: PolicyDecision | undefined): string {
+    const strategy = policy?.responseStrategy;
+    if (strategy === undefined) return reply;
+
+    const sentences = reply.split(/(?<=[。！？!?])/).map((part) => part.trim()).filter(Boolean);
+    const limited = sentences.slice(0, strategy.maxSentences).join("");
+    const candidate = limited.length > 0 ? limited : reply;
+
+    if (strategy.maxQuestions === 0) {
+      return candidate.replace(/[？?]/g, "。");
+    }
+
+    return candidate;
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {
@@ -341,4 +411,21 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private plan(decision: AgentDecision, policy?: PolicyDecision): AgentPlan {
     return policy === undefined ? { decisions: [decision] } : { decisions: [decision], policy };
   }
+}
+
+function readRhythm(value: unknown): ConversationRhythmState {
+  const defaults = defaultConversationRhythmState();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return defaults;
+  const current = value as Record<string, unknown>;
+  const result: ConversationRhythmState = {
+    botQuestionStreak: typeof current.botQuestionStreak === "number" ? current.botQuestionStreak : defaults.botQuestionStreak,
+    botExplanationStreak: typeof current.botExplanationStreak === "number" ? current.botExplanationStreak : defaults.botExplanationStreak,
+    userShortReplyStreak: typeof current.userShortReplyStreak === "number" ? current.userShortReplyStreak : defaults.userShortReplyStreak,
+    userAvoidanceStreak: typeof current.userAvoidanceStreak === "number" ? current.userAvoidanceStreak : defaults.userAvoidanceStreak,
+    frictionScore: typeof current.frictionScore === "number" ? current.frictionScore : defaults.frictionScore
+  };
+  if (typeof current.lastBotAction === "string") result.lastBotAction = current.lastBotAction;
+  const parsedSignal = userSignalSchema.safeParse(current.lastUserSignal);
+  if (parsedSignal.success) result.lastUserSignal = parsedSignal.data;
+  return result;
 }

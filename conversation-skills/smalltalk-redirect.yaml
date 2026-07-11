@@ -1,0 +1,37 @@
+id: smalltalk-redirect
+version: 1
+mode: realtime
+kind: primary
+priority: 35
+triggers:
+  intents: []
+  keywords:
+    - 你好
+    - 在吗
+    - 哈喽
+    - 几点下班
+    - 今天上班吗
+requiredContext: []
+stateReads:
+  - session.activeFlow
+  - session.policyState.rhythm.lastUserSignal
+stateWrites: []
+defaultAction: smalltalk_then_resume
+actionRules: []
+allowedActions:
+  - smalltalk_then_resume
+  - answer_directly
+allowedTools: []
+constraints:
+  - 只能轻量回应闲聊
+  - 不得新增商业承诺
+  - 如有 active Flow 只能轻拉回原任务
+lifecycle:
+  maxTurns: 1
+rendererHints:
+  tone: warm
+  length: short
+  maxSentences: 2
+  fallbackReplies:
+    smalltalk_then_resume: 我在的，前面那件事可以继续帮您看。
+    answer_directly: 我在的。

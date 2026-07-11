@@ -33,4 +33,26 @@ describe("interrupt and resume", () => {
 
     expect(result.reply).toBe("请提供需要查询物流的订单号。");
   });
+
+  it("answers a trust side question and resumes the interrupted flow", async () => {
+    const { runtime } = await createTestRuntime();
+
+    await runtime.handleMessage(message("我要退货"));
+    const sideQuestion = await runtime.handleMessage(message("售后靠谱吗"));
+    const sideState = sideQuestion.state as { activeFlow: { flowName: string; currentState: string } | null; flowStack: unknown[] };
+
+    expect(sideQuestion.reply).toContain("当前没有找到适用且有效的审核资料");
+    expect(sideState.activeFlow).toMatchObject({ flowName: "return_product", currentState: "collect_order" });
+    expect(sideState.flowStack).toHaveLength(0);
+  });
+
+  it("keeps replies short when user is impatient during slot collection", async () => {
+    const { runtime } = await createTestRuntime();
+
+    await runtime.handleMessage(message("我要退货"));
+    const result = await runtime.handleMessage(message("别问了"));
+
+    expect(result.reply).toContain("先不急");
+    expect((result.reply.match(/[？?]/g) ?? [])).toHaveLength(0);
+  });
 });

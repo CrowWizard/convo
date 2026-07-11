@@ -1,0 +1,37 @@
+id: polite-slot-filling
+version: 1
+mode: realtime
+kind: primary
+priority: 60
+triggers:
+  intents: []
+  keywords:
+    - 先不说
+    - 等会再说
+    - 不方便
+    - 不想填
+requiredContext: []
+stateReads:
+  - session.policyState.rhythm
+  - session.policyState.slots
+stateWrites:
+  - session.policyState.slots
+defaultAction: ask_slot
+actionRules: []
+allowedActions:
+  - ask_slot
+  - stop_asking_slot
+allowedTools: []
+constraints:
+  - 不得伪造槽位值
+  - 不得绕过 Flow/FSM
+  - 一次最多询问一个问题
+lifecycle:
+  maxTurns: 2
+rendererHints:
+  tone: calm
+  length: short
+  maxSentences: 2
+  fallbackReplies:
+    ask_slot: 这个信息可以慢慢补，我先问最关键的一项。
+    stop_asking_slot: 这个先不急，我先不反复追问。

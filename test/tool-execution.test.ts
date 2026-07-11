@@ -13,7 +13,7 @@ describe("ToolExecutor", () => {
     vi.unstubAllGlobals();
   });
 
-  it("executes real product tools and stores results", async () => {
+  it("executes real product tools without mutating runtime state", async () => {
     const registry = new ToolRegistry();
     const catalog = new InMemoryProductCatalog([{
       id: "product-1",
@@ -40,7 +40,7 @@ describe("ToolExecutor", () => {
       matchType: "single",
       matchCount: 1
     });
-    expect(context.temp.toolResults.searchProducts).toMatchObject({ matchCount: 1 });
+    expect(context.temp.toolResults.searchProducts).toBeUndefined();
   });
 
   it("rejects unknown tools", async () => {
@@ -107,7 +107,7 @@ describe("ToolExecutor", () => {
       body: JSON.stringify({ type: "area_unit_price", base: 10, unitPrice: 3 })
     }));
     expect(result).toMatchObject({ success: true, amount: 30, reply: "预估价格 30 元。" });
-    expect(context.temp.toolResults.calculateServicePrice).toMatchObject({ amount: 30 });
+    expect(context.temp.toolResults.calculateServicePrice).toBeUndefined();
   });
 
   it("returns safe failure reply when tenant HTTP tool request fails", async () => {

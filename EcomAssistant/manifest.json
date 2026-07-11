@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "EcomAssistant",
+  "version": "0.1.0",
+  "description": "Analyze product detail pages on 1688, Alibaba, Taobao and Tmall.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://*.1688.com/*",
+    "https://*.alicdn.com/*",
+    "https://*.alibaba.com/*",
+    "https://*.taobao.com/*",
+    "https://*.tmall.com/*",
+    "https://itemcdn.tmall.com/*",
+    "http://154.12.95.37:8080/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://154.12.95.37:8080/*"
+      ],
+      "js": ["src/auth-content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.1688.com/*",
+        "https://*.alibaba.com/*",
+        "https://*.taobao.com/*",
+        "https://*.tmall.com/*"
+      ],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.1688.com/*",
+        "https://*.alibaba.com/*"
+      ],
+      "js": ["src/page-bridge.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "action": {
+    "default_title": "EcomAssistant",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}

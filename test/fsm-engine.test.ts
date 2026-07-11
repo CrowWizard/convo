@@ -81,6 +81,24 @@ describe("FsmEngine", () => {
     })).toThrow("Tool state");
   });
 
+  it("accepts optional policy semantics and slot policy fields", () => {
+    expect(flowStateDefinitionSchema.parse({
+      slot: "budget",
+      slotPolicy: { required: true, sensitivity: "medium", canSkip: true },
+      policy: {
+        skillIds: ["price-negotiation"],
+        action: "ask_budget",
+        style: "concise",
+        constraints: ["no_price_promise"],
+        riskLevel: "medium"
+      },
+      terminal: false
+    })).toMatchObject({
+      slot: "budget",
+      policy: { action: "ask_budget", riskLevel: "medium" }
+    });
+  });
+
   it("returns prompt-only states and moves to the next state", () => {
     const promptFlow: FlowDefinition = {
       name: "prompt_flow",

@@ -17,6 +17,9 @@ import { createProductTools } from "../src/tools/product-tools.js";
 import { ToolExecutor } from "../src/tools/tool-executor.js";
 import { ToolRegistry } from "../src/tools/tool-registry.js";
 import type { IncomingMessage } from "../src/types/message.js";
+import { loadSkillsFromDirectory } from "../src/policy/skills/skill-loader.js";
+import { SkillRegistry } from "../src/policy/skills/skill-registry.js";
+import { SkillRuntime } from "../src/policy/skills/skill-runtime.js";
 
 export async function createTestRuntime(): Promise<{
   runtime: RuntimeService;
@@ -26,6 +29,7 @@ export async function createTestRuntime(): Promise<{
   flows: FlowRegistry;
 }> {
   const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
+  const skills = new SkillRuntime(new SkillRegistry(await loadSkillsFromDirectory("conversation-skills")));
   const toolRegistry = new ToolRegistry();
 
   for (const tool of createBuiltInTools()) {
@@ -77,7 +81,7 @@ export async function createTestRuntime(): Promise<{
         results: "matched_products"
       }
     }]),
-    agent: new DefaultAgentRuntime(flows, intents, slots)
+    agent: new DefaultAgentRuntime(flows, intents, slots, undefined, "客服 010", skills)
   });
 
   return { runtime, sessions, events, flowResults, flows };

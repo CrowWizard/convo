@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createTestRuntime, message, testIntentDefinition } from "./helpers.js";
 import { DefaultAgentRuntime } from "../src/agent/default-agent-runtime.js";
@@ -20,13 +20,17 @@ import type { TenantToolStore } from "../src/tools/tenant-tool-store.js";
 import { RuntimeService } from "../src/runtime/runtime.service.js";
 import { createSessionState } from "../src/runtime/runtime-context.js";
 import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-runtime-config.js";
-import type { AgentRuntime } from "../src/agent/agent-runtime.js";
+import type { AgentPlan, AgentRuntime } from "../src/agent/agent-runtime.js";
 import type { IntentRecognitionAdapter } from "../src/intent/intent-recognition-adapter.js";
 import { RuleBasedIntentRecognitionAdapter } from "../src/intent/rule-based-adapter.js";
 import { InMemoryProductCatalog } from "../src/catalog/in-memory-product-catalog.js";
 import { createProductTools } from "../src/tools/product-tools.js";
 
 describe("RuntimeService", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("recognizes intent and prompts for missing slot", async () => {
     const { runtime } = await createTestRuntime();
 
@@ -49,6 +53,53 @@ describe("RuntimeService", () => {
     expect(result.reply).toContain("等待人工确认");
     const saved = await sessions.loadSession("tenant-1", "session-1");
     expect(saved?.activeFlow).toBeUndefined();
+  });
+
+  it("allows non-commercial replies while a handoff is pending", async () => {
+    const { runtime, sessions } = await createTestRuntime();
+    const incoming = message("你们几点下班");
+    const session = createSessionState(incoming);
+    session.policyState.handoff = {
+      status: "pending",
+      reason: "commercial_evidence_conflict",
+      requestedAt: new Date().toISOString(),
+      freeze: { commercialDecision: true, generalConversation: false }
+    };
+    await sessions.saveSession(session);
+
+    const result = await runtime.handleMessage(incoming);
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(result.reply).toContain("商业结论还在等人工确认");
+    expect(saved?.activeFlow).toBeUndefined();
+  });
+
+  it("keeps commercial freeze while a handoff is pending", async () => {
+    const { runtime, sessions } = await createTestRuntime();
+    const incoming = message("最低多少钱");
+    const session = createSessionState(incoming);
+    session.policyState.handoff = {
+      status: "pending",
+      reason: "commercial_evidence_conflict",
+      requestedAt: new Date().toISOString(),
+      freeze: { commercialDecision: true, generalConversation: false }
+    };
+    await sessions.saveSession(session);
+
+    await expect(runtime.handleMessage(incoming)).resolves.toMatchObject({
+      reply: expect.stringContaining("等待人工确认")
+    });
+  });
+
+  it("records rhythm and stops repeating a slot question after avoidance", async () => {
+    const { runtime, sessions } = await createTestRuntime();
+
+    await runtime.handleMessage(message("我要退货"));
+    const result = await runtime.handleMessage(message("先不说这个"));
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(result.reply).toContain("先不急");
+    expect(saved?.policyState.rhythm).toMatchObject({ lastUserSignal: "slot_avoidance" });
   });
 
   it("persists session state after intent recognition", async () => {
@@ -232,15 +283,58 @@ describe("RuntimeService", () => {
     if (state !== undefined) {
       state.policy = { skillIds: [], allowedTools: [] };
     }
-    const { runtime, events } = createRuntimeForSingleFlow(flow, new ToolExecutor(registry));
+    const { runtime, events } = createRuntimeForSingleFlow(flow, new ToolExecutor(registry), undefined, undefined, {
+      primarySkill: "price-negotiation",
+      supportingSkills: [],
+      suspendSkills: [],
+      action: "check_price_authority",
+      requestedTools: ["registeredTool"],
+      allowedTools: ["registeredTool"],
+      constraints: [],
+      rendererHints: {},
+      deterministicReply: "我先查一下权限。",
+      reasonCodes: ["test_requested_tool"]
+    });
 
     await expect(runtime.handleMessage(message("开始"))).resolves.toMatchObject({
       reply: expect.stringContaining("暂时无法处理")
     });
     expect(events.events).toEqual(expect.arrayContaining([
       expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({
+          stage: "before_action",
+          requestedTools: ["registeredTool"],
+          declaredAllowedTools: ["registeredTool"]
+        })
+      }),
+      expect.objectContaining({
         type: "tool_denied",
         payload: expect.objectContaining({ toolName: "registeredTool", code: "flow_tool_not_allowed" })
+      })
+    ]));
+  });
+
+  it("records policy response strategy and state patch summaries", async () => {
+    const { runtime, events } = await createTestRuntime();
+
+    await runtime.handleMessage(message("还能便宜点吗"));
+
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({
+          stage: "before_action",
+          primarySkill: "price-negotiation",
+          requestedTools: [],
+          declaredAllowedTools: [],
+          statePatchKeys: expect.arrayContaining(["incrementPriceRequestCount"]),
+          responseStrategy: expect.objectContaining({
+            tone: expect.any(String),
+            maxSentences: expect.any(Number),
+            maxQuestions: expect.any(Number)
+          })
+        })
       })
     ]));
   });
@@ -467,9 +561,11 @@ describe("RuntimeService", () => {
     const { runtime, events } = createRuntimeForSingleFlow(productToolFlow(), tools);
 
     const result = await runtime.handleMessage(message("Claude 有么"));
-    const state = result.state as { toolResults: Record<string, unknown> };
+    const state = result.state as { slots: Record<string, unknown>; toolResults: Record<string, unknown> };
 
     expect(result.reply).toContain("Claude 测试通道");
+    expect(state.slots.match_type).toBe("single");
+    expect(state.slots.matched_products).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Claude 测试通道" })]));
     expect(state.toolResults.formatProductReply).toMatchObject({ reply: expect.stringContaining("Claude 测试通道") });
     expect(events.events).toEqual(expect.arrayContaining([
       expect.objectContaining({
@@ -485,6 +581,74 @@ describe("RuntimeService", () => {
           toolName: "formatProductReply",
           usedToolReply: true,
           legacyToolReplyUsed: true
+        })
+      })
+    ]));
+  });
+
+  it("routes unsafe non-commercial tool replies through safe renderer fallback", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "unsafeReplyTool",
+      description: "测试未授权商业话术",
+      schema: z.object({}),
+      execute: async () => ({ reply: "现在给您优惠到 1 元，保证当天发。" })
+    });
+    const { runtime, events } = createRuntimeForSingleFlow(toolFlow("unsafeReplyTool"), new ToolExecutor(registry));
+
+    const result = await runtime.handleMessage(message("开始"));
+
+    expect(result.reply).toContain("暂时无法处理");
+    expect(result.reply).not.toContain("1 元");
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({
+          stage: "after_tool",
+          toolName: "unsafeReplyTool",
+          action: "safe_fallback",
+          usedToolReply: false,
+          legacyToolReplyUsed: false
+        })
+      })
+    ]));
+  });
+
+  it("marks tenant HTTP replyField replies as a legacy source in policy events", async () => {
+    const tenantTools: TenantToolStore = {
+      getActiveTool: async (tenantId, name) => ({
+        tenantId,
+        name,
+        description: "兼容 replyField 工具",
+        inputSchema: {
+          type: "object",
+          runtime: {
+            type: "http",
+            method: "POST",
+            endpoint: "http://127.0.0.1:5088/{tenantId}/reply",
+            replyField: "data.customerReply"
+          }
+        }
+      })
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      data: { customerReply: "我查到了，资料已经同步。" }
+    }), { status: 200 })));
+    const tools = new ToolExecutor(new ToolRegistry(), [], tenantTools);
+    const { runtime, events } = createRuntimeForSingleFlow(toolFlow("tenantReplyTool"), tools);
+
+    const result = await runtime.handleMessage(message("开始"));
+
+    expect(result.reply).toBe("我查到了，资料已经同步。");
+    expect(events.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "policy_decided",
+        payload: expect.objectContaining({
+          stage: "after_tool",
+          toolName: "tenantReplyTool",
+          usedToolReply: true,
+          legacyToolReplyUsed: true,
+          legacyToolReplySource: "tenant_http_replyField"
         })
       })
     ]));
@@ -637,7 +801,8 @@ function createRuntimeForSingleFlow(
   flow: FlowDefinition,
   tools = new ToolExecutor(new ToolRegistry()),
   initialSlots?: Record<string, unknown>,
-  replyHint?: string
+  replyHint?: string,
+  policy?: AgentPlan["policy"]
 ): {
   runtime: RuntimeService;
   events: InMemoryConversationEventStore;
@@ -655,7 +820,8 @@ function createRuntimeForSingleFlow(
         confidence: 1,
         ...(initialSlots === undefined ? {} : { initialSlots }),
         ...(replyHint === undefined ? {} : { replyHint })
-      }]
+      }],
+      ...(policy === undefined ? {} : { policy })
     })
   };
 

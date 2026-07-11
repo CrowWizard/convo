@@ -31,6 +31,15 @@ const skillActionRuleSchema = z.object({
   action: conversationActionSchema
 }).strict();
 
+const skillLifecycleSchema = z.object({
+  cooldownSeconds: z.number().int().min(0).max(86_400).optional(),
+  maxTurns: z.number().int().min(1).max(20).optional(),
+  enterSignals: stringList.optional(),
+  suspendSignals: stringList.optional(),
+  resumeSignals: stringList.optional(),
+  exitSignals: stringList.optional()
+}).strict();
+
 export const skillManifestSchema = z.object({
   id: nonEmptyString.regex(/^[a-z][a-z0-9-]*$/),
   version: z.number().int().positive(),
@@ -46,6 +55,7 @@ export const skillManifestSchema = z.object({
   allowedActions: z.array(conversationActionSchema).min(1).max(30),
   allowedTools: stringList.default([]),
   constraints: stringList.default([]),
+  lifecycle: skillLifecycleSchema.optional(),
   rendererHints: rendererHintsSchema
 }).strict().superRefine((skill, context) => {
   if (skill.kind === "supporting" && skill.allowedTools.length > 0) {

@@ -1,14 +1,20 @@
 import { z } from "zod";
 import type { FlowRuntimeState, FlowSnapshot } from "../flow/flow-types.js";
 import type { CommercialEvidence, CommercialResolution } from "../policy/evidence/commercial-evidence.js";
+import type { UserSignalDetection } from "../policy/signals/user-signal.js";
 import type { IncomingMessage } from "../types/message.js";
 
 export type TempState = {
+  turnId?: string;
   toolResults: Record<string, unknown>;
   knowledgeResults: Record<string, unknown>[];
   commercialEvidence: CommercialEvidence[];
   commercialResolution?: CommercialResolution;
   commercialAttempted?: boolean;
+  userSignal?: UserSignalDetection;
+  policyStateUpdateFlags?: {
+    priceRequestCountIncremented?: boolean;
+  };
 };
 
 export type UserState = {

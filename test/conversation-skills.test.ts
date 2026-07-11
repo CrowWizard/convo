@@ -8,8 +8,10 @@ import { SkillRegistry } from "../src/policy/skills/skill-registry.js";
 import { SkillRuntime } from "../src/policy/skills/skill-runtime.js";
 import { createRuntimeContext, createSessionState, type RuntimeContext } from "../src/runtime/runtime-context.js";
 import { StateTracker } from "../src/runtime/state-tracker.js";
+import { detectUserSignal } from "../src/policy/signals/user-signal-detector.js";
 import { SlotManager } from "../src/slot/slot-manager.js";
 import { createTestRuntime, message } from "./helpers.js";
+import type { PolicyDecision } from "../src/policy/policy-decision.js";
 
 const skillsPromise = loadSkillsFromDirectory("conversation-skills");
 
@@ -17,11 +19,16 @@ describe("Conversation Skills", () => {
   it("loads strict project manifests", async () => {
     const registry = new SkillRegistry(await skillsPromise);
 
-    expect(registry.list().map((skill) => skill.id)).toEqual([
+    expect(registry.list().map((skill) => skill.id)).toEqual(expect.arrayContaining([
+      "conversation-rhythm",
       "empathy",
+      "emotion-recovery",
+      "intent-switching",
+      "polite-slot-filling",
       "price-negotiation",
+      "smalltalk-redirect",
       "trust-building"
-    ]);
+    ]));
     expect(registry.getById("price-negotiation")?.allowedTools).toEqual([]);
   });
 
@@ -42,7 +49,9 @@ describe("Conversation Skills", () => {
 
     expect(decision).toMatchObject({
       primarySkill: "price-negotiation",
-      action
+      action,
+      requestedTools: [],
+      allowedTools: []
     });
     if (targetIntent === undefined) {
       expect(decision?.targetIntent).toBeUndefined();
@@ -97,9 +106,15 @@ describe("Conversation Skills", () => {
     );
     const context = priceContext("business_evaluation", "missing_evaluation", "product-1");
 
-    await expect(agent.decide(context)).resolves.toMatchObject({
+    const plan = await agent.decide(context);
+
+    expect(plan).toMatchObject({
       decisions: [{ type: "reply", reply: expect.stringContaining("进一步评估") }],
       policy: { action: "request_business_evaluation" }
+    });
+    expect(plan.decisions[0]).toMatchObject({
+      type: "reply",
+      reply: expect.stringContaining("我帮您确认到：")
     });
   });
 
@@ -123,6 +138,159 @@ describe("Conversation Skills", () => {
     expect(readPriceState(context.session.policyState)).toMatchObject({
       requestCount: 1,
       subjectKey: "new-product"
+    });
+  });
+
+  it("applies price request increment through statePatch without double counting", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    const tracker = new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined });
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+    if (decision === undefined) throw new Error("Expected decision");
+
+    tracker.applyPolicyDecision(context, decision);
+    expect(readPriceState(context.session.policyState).requestCount).toBe(1);
+
+    const nextContext = priceContext("listed_price_only", undefined, "product-1");
+    await tracker.update(nextContext, { collectCustomerLastName: false });
+    const nextDecision = await skillRuntime().then((runtime) => runtime.decide(nextContext));
+    if (nextDecision === undefined) throw new Error("Expected decision");
+
+    tracker.applyPolicyDecision(nextContext, nextDecision);
+    expect(readPriceState(nextContext.session.policyState).requestCount).toBe(1);
+  });
+
+  it("applies ignored slot statePatch centrally", () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    const decision: PolicyDecision = {
+      primarySkill: "polite-slot-filling",
+      supportingSkills: [],
+      suspendSkills: [],
+      action: "stop_asking_slot",
+      allowedTools: [],
+      constraints: [],
+      rendererHints: {},
+      deterministicReply: "先不追问这个信息。",
+      reasonCodes: ["test"],
+      statePatch: { markSlotIgnored: "order_id" }
+    };
+
+    new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined })
+      .applyPolicyDecision(context, decision);
+
+    expect(context.session.policyState.ignoredSlots).toMatchObject({ order_id: 1 });
+  });
+
+  it("persists negotiation entities from user signals", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    context.message.message = "别人家 80 元，你们最低多少";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    const tracker = new StateTracker({
+      slots: new SlotManager(),
+      flows: new FlowRegistry(),
+      tenantRuntime: undefined
+    });
+
+    await tracker.update(context, { collectCustomerLastName: false });
+
+    expect(readPriceState(context.session.policyState)).toMatchObject({
+      requestCount: 1,
+      negotiation: {
+        competitorPrice: "80",
+        stage: "budget_probe"
+      }
+    });
+  });
+
+  it("asks competitor context without following competitor price", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    context.message.message = "别人家 80 元，你们跟不跟";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    const tracker = new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined });
+
+    await tracker.update(context, { collectCustomerLastName: false });
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+
+    expect(decision).toMatchObject({ action: "ask_competitor_context" });
+    expect(decision?.deterministicReply).not.toContain("80");
+    expect(decision?.reasonCodes).toContain("price_competitor_context_required");
+  });
+
+  it("checks price authority only when purchase intent is clear", async () => {
+    const context = priceContext("tool_authority", "price_authority", "product-1");
+    context.message.message = "再便宜点我就下单";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    await new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined })
+      .update(context, { collectCustomerLastName: false });
+
+    await expect(skillRuntime().then((runtime) => runtime.decide(context))).resolves.toMatchObject({
+      action: "check_price_authority",
+      targetIntent: "price_authority"
+    });
+  });
+
+  it("holds firm after repeated bargaining", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    context.session.policyState.skills = {
+      priceNegotiation: { requestCount: 3, negotiation: { stage: "firm_hold" } }
+    };
+    context.temp.userSignal = detectUserSignal(context.message.message);
+
+    await expect(skillRuntime().then((runtime) => runtime.decide(context))).resolves.toMatchObject({
+      action: "offer_alternative",
+      reasonCodes: expect.arrayContaining(["price_repeated_firm_hold"])
+    });
+  });
+
+  it("exits price lifecycle when user disengages", async () => {
+    const context = priceContext("fixed_price", undefined, "product-1");
+    context.message.message = "算了，不买了";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+    if (decision === undefined) throw new Error("Expected decision");
+    const tracker = new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined });
+
+    tracker.applyPolicyDecision(context, decision);
+
+    expect(context.session.policyState.skills).toMatchObject({
+      priceNegotiation: { lifecycle: { status: "exited", exitedAt: expect.any(String) } }
+    });
+  });
+
+  it("applies statePatch for active slot pause", async () => {
+    const context = priceContext("fixed_price", undefined, "product-1");
+    context.session.activeFlow = {
+      flowName: "return_product",
+      currentState: "collect_order",
+      slots: {},
+      completed: false
+    };
+    context.message.message = "算了，不买了";
+    context.temp.userSignal = detectUserSignal(context.message.message, true);
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+    if (decision === undefined) throw new Error("Expected decision");
+
+    new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined })
+      .applyPolicyDecision(context, decision);
+
+    expect(context.session.policyState.pausedSlots).toMatchObject({
+      "return_product:collect_order": { pausedAt: expect.any(String), reason: "hold_price" }
+    });
+  });
+
+  it("suspends price lifecycle when trust question interrupts", async () => {
+    const context = trustContext("这个太贵了，售后靠谱吗", []);
+    context.session.policyState.skills = { priceNegotiation: { lifecycle: { status: "active", turnCount: 1 } } };
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+    if (decision === undefined) throw new Error("Expected decision");
+    const tracker = new StateTracker({ slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined });
+
+    tracker.applyPolicyDecision(context, decision);
+
+    expect(decision.primarySkill).toBe("trust-building");
+    expect(decision.suspendSkills).toContain("price-negotiation");
+    expect(context.session.policyState.skills).toMatchObject({
+      priceNegotiation: { lifecycle: { status: "suspended", suspendedAt: expect.any(String) } }
     });
   });
 
@@ -182,7 +350,7 @@ describe("Conversation Skills", () => {
 
     expect(decision).toMatchObject({
       primarySkill: "trust-building",
-      supportingSkills: ["empathy"],
+      supportingSkills: expect.arrayContaining(["empathy"]),
       action: "state_evidence_unavailable"
     });
     expect((decision?.deterministicReply.match(/[？?]/g) ?? []).length).toBeLessThanOrEqual(1);
@@ -200,6 +368,29 @@ describe("Conversation Skills", () => {
     expect(decision?.deterministicReply).not.toContain("听得出来");
   });
 
+  it("records empathy lifecycle when empathy is used", async () => {
+    const context = priceContext("fixed_price");
+    const decision = await skillRuntime().then((runtime) => runtime.decide(context));
+    if (decision === undefined) throw new Error("Expected decision");
+    const tracker = new StateTracker({
+      slots: new SlotManager(),
+      flows: new FlowRegistry(),
+      tenantRuntime: undefined
+    });
+
+    tracker.applyPolicyDecision(context, decision);
+
+    expect(context.session.policyState.skills).toMatchObject({
+      empathy: {
+        lifecycle: {
+          status: "active",
+          turnCount: 1,
+          lastUsedAt: expect.any(String)
+        }
+      }
+    });
+  });
+
   it("persists a pending handoff instead of claiming assignment completion", async () => {
     const context = priceContext("human_only", "price_handoff", "product-1");
     const decision = await skillRuntime().then((runtime) => runtime.decide(context));
@@ -215,7 +406,8 @@ describe("Conversation Skills", () => {
     expect(context.session.policyState.handoff).toMatchObject({
       status: "pending",
       reason: "price_human_required",
-      requestedAt: expect.any(String)
+      requestedAt: expect.any(String),
+      freeze: { commercialDecision: true, generalConversation: false }
     });
     expect(decision.deterministicReply).toContain("已记录为待处理");
     expect(decision.deterministicReply).not.toContain("已经转交");

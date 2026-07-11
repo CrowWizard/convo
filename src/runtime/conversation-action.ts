@@ -21,7 +21,14 @@ export const conversationActionSchema = z.enum([
   "confirm_discount_offer",
   "provide_verified_evidence",
   "state_evidence_unavailable",
-  "handoff_evidence_conflict"
+  "handoff_evidence_conflict",
+  "acknowledge_price_concern",
+  "ask_budget",
+  "ask_quantity",
+  "ask_competitor_context",
+  "explain_value",
+  "smalltalk_then_resume",
+  "stop_asking_slot"
 ]);
 
 export type ConversationAction = z.infer<typeof conversationActionSchema>;
@@ -35,6 +42,7 @@ export function actionFromAgentDecision(decision: AgentDecision | undefined): Co
       return "answer_directly";
     case "start_flow":
     case "continue_flow":
+    case "resume_flow":
     case "update_slots":
       return "continue_flow";
     case "interrupt_flow":

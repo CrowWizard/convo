@@ -30,13 +30,12 @@ export class ToolExecutor {
 
     const parsed = tool.schema.parse(this.omitNullish(input));
     const result = await tool.execute(parsed, context);
-    context.temp.toolResults[toolName] = result;
-
-    if (!isToolFailureResult(result)) {
-      this.applyOutputMappings(toolName, result, context);
-    }
 
     return result;
+  }
+
+  public getOutputMapping(toolName: string): Record<string, string> | undefined {
+    return this.outputMappings.get(toolName);
   }
 
   public hasRegisteredTool(toolName: string): boolean {
@@ -63,38 +62,7 @@ export class ToolExecutor {
     }
 
     const result = await executeHttpTenantTool(tool, this.omitNullish(input), context);
-    context.temp.toolResults[toolName] = result;
-
-    if (!isToolFailureResult(result)) {
-      this.applyOutputMappings(toolName, result, context);
-    }
 
     return result;
   }
-
-  private applyOutputMappings(toolName: string, result: unknown, context: RuntimeContext): void {
-    const mapping = this.outputMappings.get(toolName);
-    if (mapping === undefined) return;
-
-    if (typeof result !== "object" || result === null) return;
-
-    const resultRecord = result as Record<string, unknown>;
-    const activeFlow = context.session.activeFlow;
-
-    for (const [resultField, slotName] of Object.entries(mapping)) {
-      const value = resultRecord[resultField];
-      if (value === undefined || value === null) continue;
-
-      if (activeFlow !== undefined) {
-        activeFlow.slots[slotName] = value;
-      }
-      context.session.slots[slotName] = value;
-    }
-  }
-}
-
-function isToolFailureResult(result: unknown): boolean {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) return false;
-  const record = result as Record<string, unknown>;
-  return record.success === false || typeof record.error === "string" && record.success !== true;
 }

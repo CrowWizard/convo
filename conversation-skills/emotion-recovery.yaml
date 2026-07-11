@@ -1,0 +1,41 @@
+id: emotion-recovery
+version: 1
+mode: realtime
+kind: supporting
+priority: 55
+triggers:
+  intents:
+    - complain
+  keywords:
+    - 不满意
+    - 生气
+    - 太慢
+    - 别问了
+    - 烦
+    - 算了
+requiredContext: []
+stateReads:
+  - session.policyState.rhythm.frictionScore
+stateWrites:
+  - session.policyState.rhythm
+defaultAction: empathize_then_redirect
+actionRules: []
+allowedActions:
+  - empathize_then_redirect
+  - stop_asking_slot
+allowedTools: []
+constraints:
+  - 不得连续安抚
+  - 不得替代 Primary Action
+  - 只能收紧推进力度
+lifecycle:
+  cooldownSeconds: 600
+  maxTurns: 1
+rendererHints:
+  acknowledgeEmotion: true
+  tone: calm
+  length: short
+  maxSentences: 2
+  fallbackReplies:
+    empathize_then_redirect: 这个感受我理解，我先不继续加问题。
+    stop_asking_slot: 我先不追问了，已说的信息先按备注处理。

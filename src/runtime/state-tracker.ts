@@ -5,6 +5,19 @@ import {
   readConfiguredSlot
 } from "../policy/skills/tenant-skill-policy.js";
 import type { PolicyDecision } from "../policy/policy-decision.js";
+import {
+  defaultConversationRhythmState,
+  updateRhythmForBotReply,
+  updateRhythmForUserMessage,
+  type ConversationRhythmState
+} from "../policy/rhythm/conversation-rhythm.js";
+import { userSignalSchema } from "../policy/signals/user-signal.js";
+import {
+  nextExitedLifecycleState,
+  nextSuspendedLifecycleState,
+  nextUsedLifecycleState,
+  readLifecycleState
+} from "../policy/skills/skill-lifecycle.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
 import type { RuntimeContext } from "./runtime-context.js";
@@ -63,7 +76,9 @@ export class StateTracker {
     const collectedLastName = this.extractCustomerLastName(context.message.message);
     let customerLastNameCollected = false;
 
-    if (this.isPriceNegotiationRequest(context.message.message)) {
+    changes.push(...this.updateRhythmState(context));
+
+    if (this.isPriceNegotiationRequest(context)) {
       changes.push(...this.updatePriceNegotiationState(context));
     }
 
@@ -106,13 +121,31 @@ export class StateTracker {
       state.lastAction = decision.action;
       state.lastOutcome = decision.reasonCodes.at(-1) ?? "unknown";
       state.lastUsedAt = now;
+      state.lifecycle = this.nextLifecycleForPrimary(context, "priceNegotiation", now);
       changes.push({ path: "session.policyState.skills.priceNegotiation", source: "message" });
+    }
+
+    if (decision.primarySkill === "trust-building") {
+      const state = skillState(context, "trustBuilding");
+      state.lastAction = decision.action;
+      state.lastUsedAt = now;
+      state.lifecycle = nextUsedLifecycleState(readLifecycleState(context, "trustBuilding"), now);
+      changes.push({ path: "session.policyState.skills.trustBuilding.lifecycle", source: "message" });
+    }
+
+    for (const skillId of decision.suspendSkills) {
+      const stateName = skillStateName(skillId);
+      const state = skillState(context, stateName);
+      state.lifecycle = nextSuspendedLifecycleState(readLifecycleState(context, stateName), now);
+      changes.push({ path: `session.policyState.skills.${stateName}.lifecycle`, source: "message" });
     }
 
     if (decision.supportingSkills.includes("empathy") && decision.replyParts !== undefined && decision.replyParts.length > 1) {
       const state = skillState(context, "empathy");
       state.lastUsedAt = now;
+      state.lifecycle = nextUsedLifecycleState(readLifecycleState(context, "empathy"), now);
       changes.push({ path: "session.policyState.skills.empathy.lastUsedAt", source: "message" });
+      changes.push({ path: "session.policyState.skills.empathy.lifecycle", source: "message" });
     }
 
     if (decision.action === "handoff_evidence_conflict" || decision.action === "handoff_to_human") {
@@ -120,7 +153,59 @@ export class StateTracker {
       changes.push(...handoff.changes);
     }
 
+    changes.push(...this.applyStatePatch(context, decision));
+
     return { changes, slotUpdates: [] };
+  }
+
+  private applyStatePatch(context: RuntimeContext, decision: PolicyDecision): StateChange[] {
+    const patch = decision.statePatch;
+    if (patch === undefined) return [];
+    const changes: StateChange[] = [];
+
+    if (patch.pauseActiveSlot === true && context.session.activeFlow !== undefined) {
+      const activeFlow = context.session.activeFlow;
+      const slotName = this.currentSlotName(context);
+      const paused = isRecord(context.session.policyState.pausedSlots) ? context.session.policyState.pausedSlots : {};
+      context.session.policyState.pausedSlots = paused;
+      const key = `${activeFlow.flowName}:${activeFlow.currentState}`;
+      paused[key] = { slotName, pausedAt: new Date().toISOString(), reason: decision.action };
+      changes.push({ path: `session.policyState.pausedSlots.${key}`, source: "message", flowName: activeFlow.flowName, slotName });
+    }
+
+    if (patch.incrementPriceRequestCount === true && context.temp.policyStateUpdateFlags?.priceRequestCountIncremented !== true) {
+      changes.push(...this.updatePriceNegotiationState(context));
+    }
+
+    if (patch.markSlotIgnored !== undefined) {
+      const ignored = isRecord(context.session.policyState.ignoredSlots) ? context.session.policyState.ignoredSlots : {};
+      context.session.policyState.ignoredSlots = ignored;
+      const previous = ignored[patch.markSlotIgnored];
+      ignored[patch.markSlotIgnored] = typeof previous === "number"
+        ? previous + 1
+        : 1;
+      changes.push({ path: `session.policyState.ignoredSlots.${patch.markSlotIgnored}`, source: "message", slotName: patch.markSlotIgnored });
+    }
+
+    if (patch.setHandoffPending === true && !this.hasPendingHandoff(context)) {
+      changes.push(...this.markPendingHandoff(context, decision.reasonCodes.at(-1) ?? decision.action, "message").changes);
+    }
+
+    return changes;
+  }
+
+  private currentSlotName(context: RuntimeContext): string | undefined {
+    const activeFlow = context.session.activeFlow;
+    if (activeFlow === undefined) return undefined;
+    const slotState = isRecord(context.session.policyState.slots) ? context.session.policyState.slots : {};
+    const current = slotState[activeFlow.currentState];
+    if (isRecord(current) && typeof current.name === "string") return current.name;
+    return undefined;
+  }
+
+  private hasPendingHandoff(context: RuntimeContext): boolean {
+    const handoff = context.session.policyState.handoff;
+    return isRecord(handoff) && handoff.status === "pending";
   }
 
   public markPendingHandoff(
@@ -131,7 +216,11 @@ export class StateTracker {
     context.session.policyState.handoff = {
       status: "pending",
       reason,
-      requestedAt: new Date().toISOString()
+      requestedAt: new Date().toISOString(),
+      freeze: {
+        commercialDecision: true,
+        generalConversation: false
+      }
     };
     return {
       changes: [{ path: "session.policyState.handoff", source }],
@@ -142,12 +231,68 @@ export class StateTracker {
   public applyToolResults(
     context: RuntimeContext,
     toolName: string,
-    toolResult: unknown
+    toolResult: unknown,
+    outputMapping?: Record<string, string> | undefined
   ): StateToolResultUpdate {
+    const changes: StateChange[] = [{ path: `temp.toolResults.${toolName}`, source: "tool", toolName }];
+    const slotUpdates: StateSlotUpdate[] = [];
     context.temp.toolResults[toolName] = toolResult;
 
+    if (!isToolFailureResult(toolResult)) {
+      const mapped = this.applyOutputMapping(context, toolName, toolResult, outputMapping);
+      changes.push(...mapped.changes);
+      slotUpdates.push(...mapped.slotUpdates);
+    }
+
+    return { changes, slotUpdates };
+  }
+
+  private applyOutputMapping(
+    context: RuntimeContext,
+    toolName: string,
+    toolResult: unknown,
+    outputMapping?: Record<string, string> | undefined
+  ): StateToolResultUpdate {
+    if (outputMapping === undefined || typeof toolResult !== "object" || toolResult === null || Array.isArray(toolResult)) {
+      return { changes: [], slotUpdates: [] };
+    }
+
+    const resultRecord = toolResult as Record<string, unknown>;
+    const activeFlow = context.session.activeFlow;
+    const sessionSlots: Record<string, unknown> = {};
+    const activeFlowSlots: Record<string, unknown> = {};
+    const changes: StateChange[] = [];
+
+    for (const [resultField, slotName] of Object.entries(outputMapping)) {
+      const value = resultRecord[resultField];
+      if (value === undefined || value === null) continue;
+
+      context.session.slots[slotName] = value;
+      sessionSlots[slotName] = value;
+      changes.push({ path: `session.slots.${slotName}`, source: "tool", toolName, slotName });
+
+      if (activeFlow !== undefined) {
+        activeFlow.slots[slotName] = value;
+        activeFlowSlots[slotName] = value;
+        changes.push({ path: `session.activeFlow.slots.${slotName}`, source: "tool", flowName: activeFlow.flowName, toolName, slotName });
+      }
+    }
+
+    const slotUpdates: StateSlotUpdate[] = [];
+    if (Object.keys(sessionSlots).length > 0) slotUpdates.push({ flowName: null, slots: sessionSlots });
+    if (activeFlow !== undefined && Object.keys(activeFlowSlots).length > 0) {
+      slotUpdates.push({ flowName: activeFlow.flowName, slots: activeFlowSlots });
+    }
+
+    return { changes, slotUpdates };
+  }
+
+  public recordBotReply(context: RuntimeContext, reply: string, action: string): StateToolResultUpdate {
+    const current = readRhythmState(context.session.policyState.rhythm);
+    context.session.policyState.rhythm = updateRhythmForBotReply(current, reply, action);
+
     return {
-      changes: [{ path: `temp.toolResults.${toolName}`, source: "tool", toolName }],
+      changes: [{ path: "session.policyState.rhythm", source: "message" }],
       slotUpdates: []
     };
   }
@@ -262,19 +407,89 @@ export class StateTracker {
       state.requestCount = 0;
       state.lastAction = undefined;
       state.lastOutcome = undefined;
+      state.negotiation = undefined;
     }
 
     state.requestCount = typeof state.requestCount === "number" ? state.requestCount + 1 : 1;
     state.lastRequestAt = new Date().toISOString();
+    context.temp.policyStateUpdateFlags = {
+      ...context.temp.policyStateUpdateFlags,
+      priceRequestCountIncremented: true
+    };
     if (subjectKey !== undefined) state.subjectKey = subjectKey;
+    this.updateNegotiationState(context, state);
 
     return [{ path: "session.policyState.skills.priceNegotiation", source: "message" }];
   }
 
-  private isPriceNegotiationRequest(text: string): boolean {
+  private nextLifecycleForPrimary(context: RuntimeContext, skillName: string, now: string) {
+    const signals = context.temp.userSignal?.signals ?? [];
+    const previous = readLifecycleState(context, skillName);
+    if (signals.includes("disengagement")) return nextExitedLifecycleState(previous, now);
+    if (signals.includes("trust_question") || signals.includes("side_question")) {
+      return nextSuspendedLifecycleState(previous, now);
+    }
+    return nextUsedLifecycleState(previous, now);
+  }
+
+  private updateNegotiationState(context: RuntimeContext, state: Record<string, unknown>): void {
+    const detection = context.temp.userSignal;
+    const negotiation = isRecord(state.negotiation) ? state.negotiation : {};
+    const entities = detection?.entities ?? {};
+
+    negotiation.priceRequestCount = state.requestCount;
+    if (entities.customerBudget !== undefined) negotiation.customerBudget = entities.customerBudget;
+    if (entities.targetPrice !== undefined) negotiation.targetPrice = entities.targetPrice;
+    if (entities.competitorPrice !== undefined) negotiation.competitorPrice = entities.competitorPrice;
+    if (entities.competitorProduct !== undefined) negotiation.competitorProduct = entities.competitorProduct;
+    if (entities.quantity !== undefined) negotiation.quantity = entities.quantity;
+    negotiation.purchaseIntent = detection?.signals.includes("purchase_intent") === true ? "high" : "medium";
+    negotiation.discountGiven = negotiation.discountGiven === true;
+    negotiation.stage = this.negotiationStage(context);
+    state.negotiation = negotiation;
+  }
+
+  private negotiationStage(context: RuntimeContext): string {
+    const signals = context.temp.userSignal?.signals ?? [];
+    if (signals.includes("disengagement")) return "handoff";
+    if (signals.includes("budget_probe")) return "budget_probe";
+    if (signals.includes("competitor_compare")) return "value_compare";
+    if (signals.includes("purchase_intent")) return "alternative_offer";
+    const state = skillState(context, "priceNegotiation");
+    return typeof state.requestCount === "number" && state.requestCount >= 3 ? "firm_hold" : "first_objection";
+  }
+
+  private updateRhythmState(context: RuntimeContext): StateChange[] {
+    const current = readRhythmState(context.session.policyState.rhythm);
+    context.session.policyState.rhythm = updateRhythmForUserMessage(current, context.message.message, context.temp.userSignal);
+    return [{ path: "session.policyState.rhythm", source: "message" }];
+  }
+
+  private isPriceNegotiationRequest(context: RuntimeContext): boolean {
+    const signals = context.temp.userSignal?.signals ?? [];
+    if (signals.some((signal) => ["price_objection", "budget_probe", "competitor_compare", "low_intent_bargaining"].includes(signal))) {
+      return true;
+    }
+    const text = context.message.message;
     const normalized = text.trim().toLocaleLowerCase();
     return /(便宜|优惠|折扣|打折|降价|少点|最低价|再低|贵了|预算不够|砍价)/.test(normalized);
   }
+}
+
+function readRhythmState(value: unknown): ConversationRhythmState {
+  const current = isRecord(value) ? value : {};
+  const defaults = defaultConversationRhythmState();
+  const result: ConversationRhythmState = {
+    botQuestionStreak: typeof current.botQuestionStreak === "number" ? current.botQuestionStreak : defaults.botQuestionStreak,
+    botExplanationStreak: typeof current.botExplanationStreak === "number" ? current.botExplanationStreak : defaults.botExplanationStreak,
+    userShortReplyStreak: typeof current.userShortReplyStreak === "number" ? current.userShortReplyStreak : defaults.userShortReplyStreak,
+    userAvoidanceStreak: typeof current.userAvoidanceStreak === "number" ? current.userAvoidanceStreak : defaults.userAvoidanceStreak,
+    frictionScore: typeof current.frictionScore === "number" ? current.frictionScore : defaults.frictionScore
+  };
+  if (typeof current.lastBotAction === "string") result.lastBotAction = current.lastBotAction;
+  const parsedSignal = userSignalSchema.safeParse(current.lastUserSignal);
+  if (parsedSignal.success) result.lastUserSignal = parsedSignal.data;
+  return result;
 }
 
 function skillState(context: RuntimeContext, skillName: string): Record<string, unknown> {
@@ -287,6 +502,15 @@ function skillState(context: RuntimeContext, skillName: string): Record<string, 
   return state;
 }
 
+function skillStateName(skillId: string): string {
+  return skillId.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isToolFailureResult(result: unknown): boolean {
+  if (!isRecord(result)) return false;
+  return result.success === false || typeof result.error === "string" && result.success !== true;
 }
