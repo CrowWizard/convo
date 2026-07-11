@@ -16,6 +16,7 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY etc ./etc
 COPY flows ./flows
+COPY conversation-skills ./conversation-skills
 COPY admin ./admin
 RUN pnpm run build:server && pnpm --filter convo-admin build
 
@@ -31,6 +32,7 @@ COPY --from=api-prod-deps /app/package.json ./package.json
 COPY --from=api-prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/flows ./flows
+COPY --from=build /app/conversation-skills ./conversation-skills
 COPY --from=build /app/etc ./etc
 EXPOSE 3000
 CMD ["node", "dist/src/server.js"]

@@ -284,3 +284,9 @@
 | 2026-07-09 17:03 CST | 修复 Runtime 治理 QA 发现项 | 已将管理端话术设置缺省 `collectCustomerLastName` 改为 `false` 并补测试；工具失败结果不再执行 output mapping；工具拒绝或失败后结束当前 Flow，避免下一轮重复触发同一坏工具。 |
 | 2026-07-09 17:03 CST | 验证 Runtime 治理 QA 修复 | `npm run build`、`npm run test:run -- test/runtime-service.test.ts test/tool-execution.test.ts test/agent-runtime.test.ts test/admin-auth.test.ts`、`npm run test:run` 均通过；全量测试 18 个文件、145 个用例通过。 |
 | 2026-07-09 17:04 CST | 独立 QA 复核 Runtime 治理修复 | 针对管理端默认值、失败工具 output mapping、失败后重复触发三个问题复核，确认均已关闭。 |
+| 2026-07-10 20:23 CST | 接入 Conversation Skills 运行时 | 新增 `conversation-skills/*.yaml`、Skill Schema/Loader/Registry/Runtime、`PolicyDecision` 和服务端 `policyState`；价格协商、共情与信任建立只参与未命中确定性 Flow 的自由售前对话，策略事件区分实际与声明工具范围。 |
+| 2026-07-10 20:23 CST | 收紧 Skill 状态与事实边界 | 外部消息 metadata 改为白名单写入 Session；议价次数仅保存在服务端状态；信任 Skill 要求带来源和审核时间的 approved evidence；每个允许 Action 必须配置确定性回复，多 Skill 同时命中也不会回退 LLM。 |
+| 2026-07-10 20:23 CST | 验证 Conversation Skills 改造 | `npm run build`、`npm run test:run`、本地/远程 Compose 配置和 `git diff --check` 均通过，全量 19 个测试文件、154 个用例通过；API 镜像首次构建因 300 秒超时终止，缓存后以 600 秒重跑成功并确认 `conversation-skills` 已复制进镜像。 |
+| 2026-07-11 00:35 CST | 将 Conversation Skills 升级为商户数据驱动策略 | 新增通用 `CommercialEvidence`/`CommercialResolution`，区分 Catalog 商品标价、SKU 当前价、租户 Tool 客户报价/优惠、业务评估和人工待处理；租户通过 `settings.conversationSkillPolicies`、Flow `policy` 与 HTTP Tool `evidenceMapping` 配置差异，核心代码不保存商户价格、折扣或行业规则。 |
+| 2026-07-11 00:35 CST | 闭环商业证据、组合仲裁与人工门禁 | 新增 `getProductById` 和生产 `query_product_price` Flow；商业 Flow 强制 allowlist、claim 和 subject，忽略 Tool 自由价格 reply；价格/Trust Primary 可在普通或活跃 Flow 中仲裁，Empathy 只作 Supporting；冲突写入可审计 pending handoff 并冻结自动处理。 |
+| 2026-07-11 00:35 CST | 增加 Conversation Skills 场景评测 | 新增商业证据、五类价格策略、Catalog/SKU、HTTP evidence mapping、Trust 分类/过期/商品不匹配/冲突、Empathy 抑制、Flow 中断、pending handoff、replyHint 隔离和配置拒绝测试；全量测试扩展到 20 个文件、182 个用例。 |

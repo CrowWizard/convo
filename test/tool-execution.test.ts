@@ -147,7 +147,7 @@ describe("ToolExecutor", () => {
     });
   });
 
-  it("renders fallback reply when tenant HTTP tool returns amount without reply", async () => {
+  it("does not infer a price reply when tenant HTTP tool has no evidence mapping", async () => {
     const tenantTools: TenantToolStore = {
       getActiveTool: async (tenantId, name) => ({
         tenantId,
@@ -182,15 +182,75 @@ describe("ToolExecutor", () => {
       profile: {}
     });
 
-    await expect(new ToolExecutor(new ToolRegistry(), [], tenantTools).execute("calculateServicePrice", {
+    const result = await new ToolExecutor(new ToolRegistry(), [], tenantTools).execute("calculateServicePrice", {
       type: "area_unit_price",
       base: "200平方米",
       unitPrice: 3
-    }, context)).resolves.toMatchObject({
-      success: true,
-      amount: 600,
-      reply: expect.stringContaining("600 元")
+    }, context) as Record<string, unknown>;
+
+    expect(result).toMatchObject({ success: true, amount: 600 });
+    expect(result.reply).toBeUndefined();
+    expect(context.temp.commercialEvidence).toEqual([]);
+  });
+
+  it("creates commercial evidence only from an explicit tenant tool mapping", async () => {
+    const tenantTools: TenantToolStore = {
+      getActiveTool: async (tenantId, name) => ({
+        tenantId,
+        name,
+        description: "租户报价工具",
+        inputSchema: {
+          type: "object",
+          required: ["productId"],
+          runtime: {
+            type: "http",
+            method: "POST",
+            endpoint: "http://127.0.0.1:5087/{tenantId}/quote",
+            evidenceMapping: {
+              claim: "customer_quote",
+              status: "authoritative",
+              amountField: "quote.amount",
+              currencyField: "quote.currency",
+              validUntilField: "quote.validUntil",
+              sourceIdField: "quote.id",
+              productIdInputField: "productId",
+              subjectKeyInputField: "productId"
+            }
+          }
+        }
+      })
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      quote: {
+        id: "quote-1",
+        amount: "600.00",
+        currency: "CNY",
+        validUntil: "2099-01-01T00:00:00.000Z"
+      }
+    }), { status: 200 })));
+    const incoming = message("query", { tenantId: "tenant-3" });
+    const context = createRuntimeContext(incoming, createSessionState(incoming), {
+      id: "user-1",
+      tenantId: "tenant-3",
+      profile: {}
     });
+
+    const result = await new ToolExecutor(new ToolRegistry(), [], tenantTools).execute(
+      "quoteProduct",
+      { productId: "product-1" },
+      context
+    ) as Record<string, unknown>;
+
+    expect(result).toMatchObject({
+      success: true,
+      evidence: [expect.objectContaining({
+        claim: "customer_quote",
+        classification: "tenant_tool_result",
+        subject: expect.objectContaining({ tenantId: "tenant-3", productId: "product-1" }),
+        value: { amount: "600.00", currency: "CNY" }
+      })]
+    });
+    expect(context.temp.commercialEvidence).toHaveLength(1);
   });
 
   it("omits null optional tool input values", async () => {
@@ -219,6 +279,40 @@ describe("ToolExecutor", () => {
       products: [{ name: "灭蟑螂服务", spec: "上门服务", price: "按面积报价", stock: "可预约" }]
     }, context)).resolves.toMatchObject({
       reply: expect.stringContaining("灭蟑螂服务")
+    });
+  });
+
+  it("loads an active product by id and emits listed-price evidence", async () => {
+    const registry = new ToolRegistry();
+    const catalog = new InMemoryProductCatalog([{
+      id: "product-1",
+      tenantId: "tenant-a",
+      category: "general",
+      name: "测试商品",
+      spec: "标准",
+      description: "",
+      price: "USD 10",
+      stock: "有货",
+      status: "active",
+      attributes: {}
+    }]);
+    for (const tool of createProductTools(catalog)) registry.register(tool);
+    const incoming = message("query", { tenantId: "tenant-a" });
+    const context = createRuntimeContext(incoming, createSessionState(incoming), {
+      id: "user-1",
+      tenantId: "tenant-a",
+      profile: {}
+    });
+
+    const result = await new ToolExecutor(registry).execute("getProductById", { productId: "product-1" }, context) as Record<string, unknown>;
+
+    expect(result).toMatchObject({
+      found: true,
+      evidence: [expect.objectContaining({
+        claim: "listed_price",
+        classification: "catalog_product_fact",
+        value: { text: "USD 10" }
+      })]
     });
   });
 
@@ -257,5 +351,17 @@ describe("ToolExecutor", () => {
 
     expect(results[0]?.facts).toEqual([{ key: "品牌", value: "乳玉皇妃" }]);
     expect(results[0]?.skuDetails).toEqual([expect.objectContaining({ skuId: "sku-ok" })]);
+    expect(result.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        claim: "listed_price",
+        classification: "catalog_product_fact",
+        subject: expect.objectContaining({ tenantId: "tenant-a", productId: "milk-1" })
+      }),
+      expect.objectContaining({
+        claim: "current_sku_price",
+        classification: "catalog_sku_fact",
+        subject: expect.objectContaining({ tenantId: "tenant-a", productId: "milk-1", skuId: "sku-ok" })
+      })
+    ]));
   });
 });

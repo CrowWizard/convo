@@ -521,6 +521,7 @@ describe("LibredeskAdapter", () => {
       DATABASE_URL: "postgres://postgres:postgres@localhost:5432/convo",
       REDIS_URL: "redis://localhost:6379",
       FLOW_DIRECTORY: "flows",
+      CONVERSATION_SKILL_DIRECTORY: "conversation-skills",
       PRODUCT_CATALOG_DRIVER: "memory",
       CUSTOMER_CHAT_AGENT_NAME: "客服 010",
       CUSTOMER_CHAT_TIMEOUT_MS: 10_000
@@ -678,6 +679,7 @@ describe("OmnipulseAdapter", () => {
       DATABASE_URL: "postgres://postgres:postgres@localhost:5432/convo",
       REDIS_URL: "redis://localhost:6379",
       FLOW_DIRECTORY: "flows",
+      CONVERSATION_SKILL_DIRECTORY: "conversation-skills",
       PRODUCT_CATALOG_DRIVER: "memory",
       CUSTOMER_CHAT_AGENT_NAME: "客服 010",
       CUSTOMER_CHAT_TIMEOUT_MS: 10_000

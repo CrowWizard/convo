@@ -1,15 +1,30 @@
 import type { AgentDecision } from "../agent/agent-runtime.js";
+import { z } from "zod";
 
-export type ConversationAction =
-  | "answer_directly"
-  | "ask_slot"
-  | "clarify_intent"
-  | "continue_flow"
-  | "interrupt_flow"
-  | "call_tool"
-  | "handoff_to_human"
-  | "close_conversation"
-  | "safe_fallback";
+export const conversationActionSchema = z.enum([
+  "answer_directly",
+  "ask_slot",
+  "clarify_intent",
+  "continue_flow",
+  "interrupt_flow",
+  "call_tool",
+  "handoff_to_human",
+  "close_conversation",
+  "safe_fallback",
+  "label_then_probe",
+  "empathize_then_redirect",
+  "summarize_concern",
+  "check_price_authority",
+  "hold_price",
+  "offer_alternative",
+  "request_business_evaluation",
+  "confirm_discount_offer",
+  "provide_verified_evidence",
+  "state_evidence_unavailable",
+  "handoff_evidence_conflict"
+]);
+
+export type ConversationAction = z.infer<typeof conversationActionSchema>;
 
 export function actionFromAgentDecision(decision: AgentDecision | undefined): ConversationAction {
   if (decision === undefined) return "safe_fallback";

@@ -18,6 +18,7 @@ const envSchema = z.object({
   INTENTO_BASE_URL: optionalNonEmptyString,
   INTENTO_API_KEY: optionalNonEmptyString,
   FLOW_DIRECTORY: z.string().min(1).default("flows"),
+  CONVERSATION_SKILL_DIRECTORY: z.string().min(1).default("conversation-skills"),
   PRODUCT_CATALOG_DRIVER: z.enum(["memory", "postgres"]).default("postgres"),
   CUSTOMER_CHAT_MODEL: optionalNonEmptyString,
   CUSTOMER_CHAT_BASE_URL: optionalNonEmptyString,

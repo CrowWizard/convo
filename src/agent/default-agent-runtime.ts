@@ -3,6 +3,8 @@ import type { FlowDefinition } from "../flow/flow-types.js";
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 import type { IntentRecognitionAdapter, IntentRecognitionCandidate } from "../intent/intent-recognition-adapter.js";
 import { SlotManager } from "../slot/slot-manager.js";
+import type { PolicyDecision } from "../policy/policy-decision.js";
+import type { SkillRuntime } from "../policy/skills/skill-runtime.js";
 import {
   StaticTenantRuntimeConfigResolver,
   type TenantAgentRuntimeConfig,
@@ -15,36 +17,42 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private readonly configResolver: TenantRuntimeConfigResolver;
   private readonly slots: SlotManager;
   private readonly customerChat: CustomerChatProvider | undefined;
+  private readonly skills: SkillRuntime | undefined;
 
   public constructor(
     configResolver: TenantRuntimeConfigResolver,
     slots: SlotManager,
-    customerChat?: CustomerChatProvider
+    customerChat?: CustomerChatProvider,
+    skills?: SkillRuntime
   );
   public constructor(
     flows: FlowRegistry,
     intents: IntentRecognitionAdapter,
     slots: SlotManager,
     customerChat?: CustomerChatProvider,
-    salesAgentName?: string
+    salesAgentName?: string,
+    skills?: SkillRuntime
   );
   public constructor(
     first: TenantRuntimeConfigResolver | FlowRegistry,
     second: SlotManager | IntentRecognitionAdapter,
     third?: SlotManager | CustomerChatProvider,
-    fourth?: CustomerChatProvider,
-    fifth?: string
+    fourth?: CustomerChatProvider | SkillRuntime,
+    fifth?: string,
+    sixth?: SkillRuntime
   ) {
     if (first instanceof FlowRegistry) {
       this.configResolver = new StaticTenantRuntimeConfigResolver(first, second as IntentRecognitionAdapter, fifth);
       this.slots = third as SlotManager;
-      this.customerChat = fourth;
+      this.customerChat = fourth as CustomerChatProvider | undefined;
+      this.skills = sixth;
       return;
     }
 
     this.configResolver = first;
     this.slots = second as SlotManager;
     this.customerChat = third as CustomerChatProvider | undefined;
+    this.skills = fourth as SkillRuntime | undefined;
   }
 
   public async decide(context: RuntimeContext): Promise<AgentPlan> {
@@ -59,6 +67,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
   private async decideWithoutActiveFlow(context: RuntimeContext, config: TenantAgentRuntimeConfig): Promise<AgentPlan> {
     const intent = await config.intents.recognize(context.message.message, context);
+    const policy = this.skills?.decide(context, intent?.intent);
+    const policyPlan = this.startPolicyFlow(policy, config);
+
+    if (this.isHighPriorityPolicy(policy)) {
+      if (policyPlan !== undefined) return policyPlan;
+      return this.plan({
+        type: "reply",
+        reply: await this.createSalesFallbackReply(context, config, policy)
+      }, policy);
+    }
 
     if (intent !== undefined) {
       const flow = config.flows.getByIntent(intent.intent);
@@ -88,10 +106,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
       }
     }
 
+    if (policyPlan !== undefined) return policyPlan;
+
     return this.plan({
       type: "reply",
-      reply: await this.createSalesFallbackReply(context, config)
-    });
+      reply: await this.createSalesFallbackReply(context, config, policy)
+    }, policy);
   }
 
   private async decideActiveFlow(context: RuntimeContext, config: TenantAgentRuntimeConfig): Promise<AgentPlan> {
@@ -119,6 +139,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
     const extracted = await this.extractValidSlots(context.message.message, this.getFlowSlots(flow), state.slot);
     const intent = await config.intents.recognize(context.message.message, context);
+
+    const policy = this.skills?.decide(context, intent?.intent, state.policy?.skillIds);
+    if (this.isHighPriorityPolicy(policy)) {
+      const policyPlan = await this.interruptOrReplyForPolicy(policy, activeFlow.flowName, context, config);
+      if (policyPlan !== undefined) return policyPlan;
+    }
 
     const llmSlots = intent?.data ?? {};
     const mergedSlots = { ...activeFlow.slots, ...extracted, ...llmSlots };
@@ -174,14 +200,78 @@ export class DefaultAgentRuntime implements AgentRuntime {
     return this.plan({ type: "reply", reply });
   }
 
-  private async createSalesFallbackReply(context: RuntimeContext, config: TenantAgentRuntimeConfig): Promise<string> {
+  private startPolicyFlow(
+    policy: PolicyDecision | undefined,
+    config: TenantAgentRuntimeConfig
+  ): AgentPlan | undefined {
+    if (policy?.targetIntent === undefined) return undefined;
+    const targetFlow = config.flows.getByIntent(policy.targetIntent);
+    if (targetFlow === undefined) return undefined;
+
+    return this.plan({
+      type: "start_flow",
+      flowName: targetFlow.name,
+      intent: policy.targetIntent,
+      confidence: 1
+    }, policy);
+  }
+
+  private async interruptOrReplyForPolicy(
+    policy: PolicyDecision | undefined,
+    activeFlowName: string,
+    context: RuntimeContext,
+    config: TenantAgentRuntimeConfig
+  ): Promise<AgentPlan | undefined> {
+    if (policy === undefined) return undefined;
+
+    if (policy.targetIntent !== undefined) {
+      const targetFlow = config.flows.getByIntent(policy.targetIntent);
+      if (targetFlow !== undefined && targetFlow.name !== activeFlowName) {
+        return this.plan({
+          type: "interrupt_flow",
+          fromFlowName: activeFlowName,
+          toFlowName: targetFlow.name,
+          intent: policy.targetIntent,
+          confidence: 1,
+          currentFlowSlots: {},
+          targetFlowSlots: {}
+        }, policy);
+      }
+    }
+
+    return this.plan({
+      type: "reply",
+      reply: await this.createSalesFallbackReply(context, config, policy)
+    }, policy);
+  }
+
+  private isHighPriorityPolicy(policy: PolicyDecision | undefined): boolean {
+    return policy?.primarySkill !== null && policy?.primarySkill !== undefined ||
+      policy?.action === "provide_verified_evidence" ||
+      policy?.action === "state_evidence_unavailable" ||
+      policy?.action === "handoff_evidence_conflict";
+  }
+
+  private async createSalesFallbackReply(
+    context: RuntimeContext,
+    config: TenantAgentRuntimeConfig,
+    policy?: PolicyDecision
+  ): Promise<string> {
+    const policyReply = this.policyFallbackReply(policy);
+    if (policyReply !== undefined) return policyReply;
+
     const reply = await this.customerChat?.reply(context.message.message, context, {
       name: config.defaultAgentName,
       personaPrompt: config.defaultAgentPersonaPrompt,
-      businessContext: config.businessContext
+      businessContext: config.businessContext,
+      policy
     });
 
     return reply ?? createSalesOpeningReply(config.defaultAgentName);
+  }
+
+  private policyFallbackReply(policy: PolicyDecision | undefined): string | undefined {
+    return policy?.deterministicReply;
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {
@@ -240,16 +330,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async recoverFromInvalidActiveFlow(context: RuntimeContext, reason: string): Promise<AgentPlan> {
     const config = await this.configResolver.resolveAgentConfig(context);
     const fallbackPlan = await this.decideWithoutActiveFlow(context, config);
+    const decisions: AgentDecision[] = [
+      { type: "clear_active_flow", reason },
+      ...fallbackPlan.decisions
+    ];
 
-    return {
-      decisions: [
-        { type: "clear_active_flow", reason },
-        ...fallbackPlan.decisions
-      ]
-    };
+    return fallbackPlan.policy === undefined ? { decisions } : { decisions, policy: fallbackPlan.policy };
   }
 
-  private plan(decision: AgentDecision): AgentPlan {
-    return { decisions: [decision] };
+  private plan(decision: AgentDecision, policy?: PolicyDecision): AgentPlan {
+    return policy === undefined ? { decisions: [decision] } : { decisions: [decision], policy };
   }
 }

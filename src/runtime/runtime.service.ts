@@ -16,6 +16,12 @@ import type { ConversationEventType } from "../types/events.js";
 import type { IncomingMessage } from "../types/message.js";
 import type { RuntimeReply } from "../types/reply.js";
 import { defaultSalesAgentName } from "../agent/customer-chat-provider.js";
+import {
+  resolveCommercialEvidence,
+  type CommercialClaim,
+  type CommercialEvidence,
+  type CommercialResolution
+} from "../policy/evidence/commercial-evidence.js";
 import { createRuntimeContext, createSessionState, type RuntimeContext } from "./runtime-context.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
 import { actionFromAgentDecision, type ConversationAction } from "./conversation-action.js";
@@ -77,6 +83,24 @@ export class RuntimeService {
       settings: tenant?.settings ?? {}
     });
 
+    if (this.hasPendingHandoff(context)) {
+      const reply = "该会话正在等待人工确认，暂不继续自动处理。";
+      await this.record(context, "message_received", {
+        channel: message.channel,
+        message: message.message,
+        metadata: message.metadata
+      });
+      await this.recordPolicyDecision(context, {
+        stage: "before_action",
+        primaryDecisionType: "pending_handoff",
+        action: "handoff_to_human",
+        activeFlow: this.activeFlowName(context),
+        allowedTools: []
+      });
+      await this.record(context, "reply_sent", { reply });
+      return { reply, state: this.toPublicState(context) };
+    }
+
     await this.record(context, "message_received", {
       channel: message.channel,
       message: message.message,
@@ -126,6 +150,9 @@ export class RuntimeService {
 
     const plan = await this.dependencies.agent.decide(context);
     await this.recordPlanPolicyDecision(context, plan);
+    if (plan.policy !== undefined) {
+      await this.recordStateUpdate(context, this.stateTracker.applyPolicyDecision(context, plan.policy));
+    }
     let reply = await this.executePlan(plan, context);
     reply = this.applyCustomerLastNamePrompt(reply, context, policy, collectedLastName);
     await this.dependencies.sessions.saveSession(context.session);
@@ -135,6 +162,12 @@ export class RuntimeService {
       reply,
       state: this.toPublicState(context)
     };
+  }
+
+  private hasPendingHandoff(context: RuntimeContext): boolean {
+    const handoff = context.session.policyState.handoff;
+    return typeof handoff === "object" && handoff !== null && !Array.isArray(handoff) &&
+      (handoff as Record<string, unknown>).status === "pending";
   }
 
   private async executePlan(plan: AgentPlan, context: RuntimeContext): Promise<string> {
@@ -217,30 +250,9 @@ export class RuntimeService {
     }
 
     const flowReply = await this.runActiveFlow(flow, context);
-    const reply = decision.replyHint === undefined ? flowReply : this.renderReply(decision.replyHint, context);
-    return this.applySecondaryIntentReply(reply, decision, context);
-  }
-
-  private applySecondaryIntentReply(
-    reply: string,
-    decision: Extract<AgentDecision, { type: "start_flow" }>,
-    context: RuntimeContext
-  ): string {
-    const secondaryIntents = decision.secondaryIntents ?? [];
-
-    if (decision.intent !== "service_price_inquiry") return reply;
-    if (!secondaryIntents.some((intent) => intent === "service_inquiry" || intent === "service_request")) return reply;
-    if (/可以.{0,8}上门|上门.{0,8}可以/.test(reply)) return reply;
-    if (/上门/.test(reply) && /(面积|收费|费用|价格|报价)/.test(reply)) return reply;
-
-    const serviceNeed = this.stringSlot(context, "service_need");
-    const subject = serviceNeed === undefined ? "" : `您这个是${serviceNeed}，`;
-    return `可以上门处理。${subject}收费要结合面积、所在区域和现场情况。${reply}`;
-  }
-
-  private stringSlot(context: RuntimeContext, slotName: string): string | undefined {
-    const value = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
-    return typeof value === "string" && value.length > 0 ? value : undefined;
+    return decision.replyHint === undefined || context.temp.commercialAttempted === true
+      ? flowReply
+      : this.renderReply(decision.replyHint, context);
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {
@@ -301,7 +313,9 @@ export class RuntimeService {
     }
 
     const flowReply = await this.runActiveFlow(nextFlow, context);
-    return decision.replyHint === undefined ? flowReply : this.renderReply(decision.replyHint, context);
+    return decision.replyHint === undefined || context.temp.commercialAttempted === true
+      ? flowReply
+      : this.renderReply(decision.replyHint, context);
   }
 
   private async continueFlow(flowName: string, context: RuntimeContext): Promise<string> {
@@ -359,8 +373,17 @@ export class RuntimeService {
   }
 
   private async executeToolStep(flow: FlowDefinition, context: RuntimeContext, result: Extract<FsmAdvanceResult, { type: "tool" }>): Promise<string | undefined> {
+    if (result.policy?.commercialClaim !== undefined) context.temp.commercialAttempted = true;
     const input = this.resolveToolInput(result.input, context);
-    const permission = await this.resolveToolPermission(result.toolName, input, context);
+    const allowedTools = result.policy?.allowedTools ?? [result.toolName];
+    const permission = allowedTools.includes(result.toolName)
+      ? await this.resolveToolPermission(result.toolName, input, context)
+      : {
+          allowed: false as const,
+          reason: "tool_policy_error" as const,
+          code: "flow_tool_not_allowed",
+          message: "当前 Flow 状态未授权该工具。"
+        };
 
     if (!permission.allowed) {
       await this.record(context, "tool_denied", {
@@ -401,7 +424,9 @@ export class RuntimeService {
 
     await this.record(context, "tool_completed", { toolName: result.toolName, result: toolResult });
     await this.recordStateUpdate(context, this.stateTracker.applyToolResults(context, result.toolName, toolResult));
-    const replyDecision = this.checkToolResultForReply(toolResult);
+    const replyDecision = result.policy?.commercialClaim === undefined
+      ? this.checkToolResultForReply(toolResult)
+      : await this.checkCommercialToolResultForReply(result.policy.commercialClaim, result.policy.subjectKeySlot, context);
     await this.recordToolPolicyDecision(
       context,
       result.toolName,
@@ -410,10 +435,12 @@ export class RuntimeService {
       replyDecision.legacyToolReplyUsed
     );
 
-    if (result.nextState !== undefined) {
-      this.dependencies.fsm.moveToState(flow, context.session, result.nextState);
-    } else {
-      this.dependencies.fsm.complete(flow, context.session);
+    if (replyDecision.action !== "handoff_to_human") {
+      if (result.nextState !== undefined) {
+        this.dependencies.fsm.moveToState(flow, context.session, result.nextState);
+      } else {
+        this.dependencies.fsm.complete(flow, context.session);
+      }
     }
 
     return replyDecision.reply;
@@ -443,6 +470,90 @@ export class RuntimeService {
         message: this.safeErrorMessage(error)
       };
     }
+  }
+
+  private async checkCommercialToolResultForReply(
+    claim: CommercialClaim,
+    subjectKeySlot: string | undefined,
+    context: RuntimeContext
+  ): Promise<ToolReplyDecision> {
+    const subjectKey = subjectKeySlot === undefined
+      ? undefined
+      : this.stringSlotValue(context, subjectKeySlot);
+
+    if (subjectKey === undefined) {
+      return {
+        action: "safe_fallback",
+        reply: "当前缺少报价对象信息，我不能直接给出价格结论。",
+        usedToolReply: false,
+        legacyToolReplyUsed: false
+      };
+    }
+
+    const resolution = resolveCommercialEvidence(context.temp.commercialEvidence, {
+      tenantId: context.session.tenantId,
+      claim,
+      subjectKey
+    });
+    context.temp.commercialResolution = resolution;
+    if (resolution.outcome === "handoff_to_human") {
+      const handoff = this.stateTracker.markPendingHandoff(
+        context,
+        resolution.reasonCodes[0] ?? "commercial_evidence_conflict",
+        "tool"
+      );
+      await this.recordStateUpdate(context, handoff);
+    }
+    return this.renderCommercialResolution(resolution);
+  }
+
+  private renderCommercialResolution(resolution: CommercialResolution): ToolReplyDecision {
+    switch (resolution.outcome) {
+      case "answer_known_fact": {
+        const evidence = resolution.evidence[0];
+        if (evidence === undefined) return this.commercialSafeFallback();
+        return {
+          action: evidence.claim === "discount_offer" ? "confirm_discount_offer" : "answer_directly",
+          reply: this.renderCommercialEvidence(evidence),
+          usedToolReply: false,
+          legacyToolReplyUsed: false
+        };
+      }
+      case "handoff_to_human":
+        return {
+          action: "handoff_to_human",
+          reply: "当前商业信息存在冲突，需要人工确认，我已记录为待处理。",
+          usedToolReply: false,
+          legacyToolReplyUsed: false
+        };
+      case "safe_fallback":
+        return this.commercialSafeFallback();
+    }
+  }
+
+  private renderCommercialEvidence(evidence: CommercialEvidence): string {
+    const value = evidence.value;
+    if (value?.text !== undefined) return value.text;
+    if (value?.amount !== undefined && value.currency !== undefined) {
+      return `当前确认结果为 ${value.amount} ${value.currency}。`;
+    }
+    return "当前商业信息已确认，但缺少可安全展示的值。";
+  }
+
+  private commercialSafeFallback(): ToolReplyDecision {
+    return {
+      action: "safe_fallback",
+      reply: "当前没有可验证的商业信息，我不能直接给出价格或优惠结论。",
+      usedToolReply: false,
+      legacyToolReplyUsed: false
+    };
+  }
+
+  private stringSlotValue(context: RuntimeContext, slotName: string): string | undefined {
+    const value = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
+    if (typeof value !== "string" && typeof value !== "number") return undefined;
+    const result = String(value).trim();
+    return result.length > 0 ? result : undefined;
   }
 
   private checkToolResultForReply(result: unknown): ToolReplyDecision {
@@ -620,6 +731,7 @@ export class RuntimeService {
     if (context.session.slots.customer_last_name !== undefined) return reply;
     if (collectedLastName !== undefined) return reply;
     if (policy.askCustomerLastNamePrompt.length === 0) return reply;
+    if ((reply.match(/[？?]/g) ?? []).length >= 1) return reply;
     if (context.session.metadata.customerLastNamePromptAsked === true) return reply;
     context.session.metadata.customerLastNamePromptAsked = true;
     return `${reply}\n\n${policy.askCustomerLastNamePrompt}`;
@@ -655,13 +767,19 @@ export class RuntimeService {
 
   private async recordPlanPolicyDecision(context: RuntimeContext, plan: AgentPlan): Promise<void> {
     const primaryDecision = plan.decisions[0];
+    const policy = plan.policy;
 
     await this.recordPolicyDecision(context, {
       stage: "before_action",
       primaryDecisionType: primaryDecision?.type ?? "none",
-      action: actionFromAgentDecision(primaryDecision),
+      action: policy?.action ?? actionFromAgentDecision(primaryDecision),
       activeFlow: this.activeFlowName(context),
-      allowedTools: await this.allowedToolsForDecision(context, primaryDecision)
+      allowedTools: await this.allowedToolsForDecision(context, primaryDecision),
+      declaredAllowedTools: policy?.allowedTools ?? [],
+      primarySkill: policy?.primarySkill ?? null,
+      supportingSkills: policy?.supportingSkills ?? [],
+      constraints: policy?.constraints ?? [],
+      reasonCodes: policy?.reasonCodes ?? []
     });
   }
 

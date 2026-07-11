@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
+import type { PolicyDecision } from "../policy/policy-decision.js";
 
 export type AgentDecision =
   | { type: "update_slots"; flowName: string; slots: Record<string, unknown> }
@@ -28,6 +29,7 @@ export type AgentDecision =
 
 export type AgentPlan = {
   decisions: AgentDecision[];
+  policy?: PolicyDecision;
 };
 
 export interface AgentRuntime {

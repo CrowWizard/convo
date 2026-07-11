@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FsmEngine } from "../src/fsm/fsm-engine.js";
-import type { FlowDefinition } from "../src/flow/flow-types.js";
+import { flowStateDefinitionSchema, type FlowDefinition } from "../src/flow/flow-types.js";
 import { createSessionState } from "../src/runtime/runtime-context.js";
 import { message } from "./helpers.js";
 
@@ -54,6 +54,31 @@ describe("FsmEngine", () => {
     session.activeFlow?.slots !== undefined && (session.activeFlow.slots.choice = "yes");
 
     expect(fsm.advance(branchFlow, session)).toEqual({ type: "completed", reply: "yes", stateName: "yes_done" });
+  });
+
+  it("rejects incomplete commercial Tool state policies", () => {
+    expect(() => flowStateDefinitionSchema.parse({
+      tool: { name: "quoteTool", input: {} },
+      policy: { skillIds: [], allowedTools: ["quoteTool"], commercialClaim: "customer_quote" },
+      terminal: false
+    })).toThrow("subjectKeySlot");
+
+    expect(() => flowStateDefinitionSchema.parse({
+      tool: { name: "quoteTool", input: {} },
+      policy: { skillIds: [], allowedTools: [] },
+      terminal: false
+    })).toThrow("tool.name");
+
+    expect(() => flowStateDefinitionSchema.parse({
+      prompt: "价格",
+      policy: {
+        skillIds: [],
+        allowedTools: [],
+        commercialClaim: "listed_price",
+        subjectKeySlot: "product_id"
+      },
+      terminal: false
+    })).toThrow("Tool state");
   });
 
   it("returns prompt-only states and moves to the next state", () => {

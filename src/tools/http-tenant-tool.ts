@@ -1,5 +1,26 @@
+import { z } from "zod";
+import {
+  commercialClaimSchema,
+  commercialEvidenceSchema,
+  type CommercialEvidence
+} from "../policy/evidence/commercial-evidence.js";
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 import type { TenantToolDefinition } from "./tenant-tool-store.js";
+
+const evidenceMappingSchema = z.object({
+  claim: commercialClaimSchema,
+  status: z.enum(["authoritative", "approved", "pending", "unavailable"]).default("authoritative"),
+  amountField: z.string().min(1).optional(),
+  currencyField: z.string().min(1).optional(),
+  textField: z.string().min(1).optional(),
+  validUntilField: z.string().min(1).optional(),
+  sourceIdField: z.string().min(1).optional(),
+  productIdInputField: z.string().min(1).optional(),
+  skuIdInputField: z.string().min(1).optional(),
+  subjectKeyInputField: z.string().min(1)
+}).strict();
+
+type EvidenceMapping = z.infer<typeof evidenceMappingSchema>;
 
 type HttpToolRuntimeConfig = {
   type: "http";
@@ -9,6 +30,7 @@ type HttpToolRuntimeConfig = {
   timeoutMs: number;
   bodyMapping?: Record<string, unknown> | undefined;
   replyField?: string | undefined;
+  evidenceMapping?: EvidenceMapping | undefined;
 };
 
 export type TenantHttpToolRuntimeValidation =
@@ -48,7 +70,15 @@ export async function executeHttpTenantTool(
       });
     }
 
-    return normalizeSuccessResult(responseBody, config.replyField);
+    const result = normalizeSuccessResult(responseBody, config.replyField);
+    const evidence = createTenantToolEvidence(tool, input, result, config.evidenceMapping, context);
+
+    if (evidence !== undefined) {
+      context.temp.commercialEvidence.push(evidence);
+      result.evidence = [evidence];
+    }
+
+    return result;
   } catch (error) {
     return failureResult("http_tool_request_failed", "工具服务暂时请求失败，稍后我让同事帮您确认。", {
       message: error instanceof Error ? error.message : String(error),
@@ -105,6 +135,9 @@ function parseRuntimeConfig(tool: TenantToolDefinition): HttpToolRuntimeConfig {
     timeoutMs: typeof runtime.timeoutMs === "number" && runtime.timeoutMs > 0 ? runtime.timeoutMs : 5_000,
     bodyMapping: isRecord(runtime.bodyMapping) ? runtime.bodyMapping : undefined,
     replyField: typeof runtime.replyField === "string" ? runtime.replyField : undefined,
+    evidenceMapping: runtime.evidenceMapping === undefined
+      ? undefined
+      : evidenceMappingSchema.parse(runtime.evidenceMapping)
   };
 }
 
@@ -199,21 +232,70 @@ async function readResponseBody(response: Response): Promise<unknown> {
 
 function normalizeSuccessResult(body: unknown, replyField: string | undefined): Record<string, unknown> {
   const result = toRecord(body);
-  if (replyField === undefined || typeof result.reply === "string") {
-    return { success: true, ...result, reply: typeof result.reply === "string" ? result.reply : renderResultReply(result) };
+  const explicitReply = typeof result.reply === "string" ? result.reply : undefined;
+
+  if (replyField === undefined || explicitReply !== undefined) {
+    return explicitReply === undefined ? { success: true, ...result } : { success: true, ...result, reply: explicitReply };
   }
 
-  const reply = result[replyField];
-  return typeof reply === "string" ? { success: true, ...result, reply } : { success: true, ...result, reply: renderResultReply(result) };
+  const mappedReply = getByPath(result, replyField);
+  return typeof mappedReply === "string"
+    ? { success: true, ...result, reply: mappedReply }
+    : { success: true, ...result };
 }
 
-function renderResultReply(result: Record<string, unknown>): string | undefined {
-  const amount = result.amount ?? result.total ?? result.price;
-  if (typeof amount === "number" || typeof amount === "string") {
-    return `按当前信息估算，价格约 ${String(amount)} 元。我们平台按统一标准报价，实际费用还需要结合现场情况、上门范围和服务细节最终确认。如果这个价格可以，我先帮您登记上门信息，请发一下服务地址或所在城市区域。`;
-  }
+function createTenantToolEvidence(
+  tool: TenantToolDefinition,
+  input: Record<string, unknown>,
+  result: Record<string, unknown>,
+  mapping: EvidenceMapping | undefined,
+  context: RuntimeContext
+): CommercialEvidence | undefined {
+  if (mapping === undefined) return undefined;
 
-  return undefined;
+  const subjectKey = requiredString(getByPath(input, mapping.subjectKeyInputField));
+  if (subjectKey === undefined) return undefined;
+
+  const amount = optionalString(mapping.amountField === undefined ? undefined : getByPath(result, mapping.amountField));
+  const currency = optionalString(mapping.currencyField === undefined ? undefined : getByPath(result, mapping.currencyField));
+  const text = optionalString(mapping.textField === undefined ? undefined : getByPath(result, mapping.textField));
+  const validUntil = optionalString(mapping.validUntilField === undefined ? undefined : getByPath(result, mapping.validUntilField));
+  const sourceId = optionalString(mapping.sourceIdField === undefined ? undefined : getByPath(result, mapping.sourceIdField))
+    ?? `tenant-tool:${tool.name}`;
+  const productId = optionalString(mapping.productIdInputField === undefined ? undefined : getByPath(input, mapping.productIdInputField));
+  const skuId = optionalString(mapping.skuIdInputField === undefined ? undefined : getByPath(input, mapping.skuIdInputField));
+  const value = { amount, currency, text };
+
+  return commercialEvidenceSchema.parse({
+    id: `${sourceId}:${context.session.id}:${Date.now()}`,
+    claim: mapping.claim,
+    subject: {
+      tenantId: context.session.tenantId,
+      subjectKey,
+      productId,
+      skuId
+    },
+    classification: "tenant_tool_result",
+    status: mapping.status,
+    value: Object.values(value).some((item) => item !== undefined) ? value : undefined,
+    source: {
+      sourceId,
+      toolName: tool.name
+    },
+    observedAt: new Date().toISOString(),
+    validUntil,
+    constraints: []
+  });
+}
+
+function requiredString(value: unknown): string | undefined {
+  return optionalString(value);
+}
+
+function optionalString(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const result = String(value).trim();
+  return result.length > 0 ? result : undefined;
 }
 
 function failureResult(error: string, reply: string, details: Record<string, unknown>): Record<string, unknown> {

@@ -1,10 +1,14 @@
 import { z } from "zod";
 import type { FlowRuntimeState, FlowSnapshot } from "../flow/flow-types.js";
+import type { CommercialEvidence, CommercialResolution } from "../policy/evidence/commercial-evidence.js";
 import type { IncomingMessage } from "../types/message.js";
 
 export type TempState = {
   toolResults: Record<string, unknown>;
   knowledgeResults: Record<string, unknown>[];
+  commercialEvidence: CommercialEvidence[];
+  commercialResolution?: CommercialResolution;
+  commercialAttempted?: boolean;
 };
 
 export type UserState = {
@@ -42,6 +46,7 @@ export const sessionStateSchema = z.object({
   flowStates: z.record(flowRuntimeStateSchema).default({}),
   flowStack: z.array(flowSnapshotSchema).default([]),
   slots: z.record(z.unknown()).default({}),
+  policyState: z.record(z.unknown()).default({}),
   metadata: z.record(z.unknown()).default({})
 });
 
@@ -64,8 +69,14 @@ export function createSessionState(message: IncomingMessage): SessionState {
     flowStates: {},
     flowStack: [],
     slots: {},
-    metadata: message.metadata
+    policyState: {},
+    metadata: publicSessionMetadata(message.metadata)
   };
+}
+
+function publicSessionMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  if (metadata.isTest !== true) return {};
+  return { isTest: true, source: typeof metadata.source === "string" ? metadata.source : "unknown" };
 }
 
 export function createRuntimeContext(
@@ -81,7 +92,8 @@ export function createRuntimeContext(
     tenant,
     temp: {
       toolResults: {},
-      knowledgeResults: []
+      knowledgeResults: [],
+      commercialEvidence: []
     }
   };
 }

@@ -47,7 +47,11 @@ export class PostgresProductCatalog implements ProductCatalog {
     const rows = await this.db
       .select()
       .from(products)
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, productId)))
+      .where(and(
+        eq(products.tenantId, tenantId),
+        eq(products.id, productId),
+        eq(products.status, "active")
+      ))
       .limit(1);
 
     const row = rows[0];

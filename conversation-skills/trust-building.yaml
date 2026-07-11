@@ -1,0 +1,46 @@
+id: trust-building
+version: 1
+mode: realtime
+kind: primary
+priority: 40
+triggers:
+  intents:
+    - ask_authenticity
+    - ask_guarantee
+    - ask_qualification
+  keywords:
+    - 靠谱
+    - 真假
+    - 正品
+    - 保证
+    - 资质
+    - 凭什么
+    - 可信
+    - 售后
+requiredContext: []
+stateReads: []
+stateWrites: []
+defaultAction: provide_verified_evidence
+actionRules: []
+allowedActions:
+  - answer_directly
+  - provide_verified_evidence
+  - clarify_intent
+  - state_evidence_unavailable
+  - handoff_evidence_conflict
+allowedTools: []
+constraints:
+  - 只能使用已验证的资质、评价和数据
+  - 不得虚构客户数量或成功案例
+  - 不得使用虚假稀缺性
+  - 无可验证证据时应明确说明信息不足
+rendererHints:
+  evidenceFirst: true
+  avoidAbsoluteClaims: true
+  tone: confident
+  fallbackReplies:
+    answer_directly: 我只按当前商户已审核且适用的信息回答。
+    provide_verified_evidence: 我按当前商户已审核且适用的信息给您说明。
+    clarify_intent: 您主要想确认商品来源、售后、资质还是保证？
+    state_evidence_unavailable: 当前没有找到适用且有效的审核资料，我不能替商户作出保证。
+    handoff_evidence_conflict: 当前审核资料存在冲突，需要人工确认，我已记录为待处理。

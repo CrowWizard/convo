@@ -7,6 +7,9 @@ import { createDatabase } from "../db/drizzle.js";
 import { FsmEngine } from "../fsm/fsm-engine.js";
 import { FlowRegistry } from "../flow/flow-registry.js";
 import { InMemoryKnowledgeProvider } from "../knowledge/in-memory-knowledge-provider.js";
+import { loadSkillsFromDirectory } from "../policy/skills/skill-loader.js";
+import { SkillRegistry } from "../policy/skills/skill-registry.js";
+import { SkillRuntime } from "../policy/skills/skill-runtime.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import { FlowStackManager } from "../stack/flow-stack-manager.js";
 import { PostgresConversationEventStore } from "../storage/postgres/conversation-event-store.js";
@@ -27,6 +30,7 @@ import { StoreBackedTenantRuntimeConfigResolver } from "./tenant-runtime-config.
 import { RuntimeService } from "./runtime.service.js";
 
 export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<RuntimeService> {
+  const skills = new SkillRuntime(new SkillRegistry(await loadSkillsFromDirectory(env.CONVERSATION_SKILL_DIRECTORY)));
   const flows = new FlowRegistry();
   const db = createDatabase(env.DATABASE_URL);
   const redis = createRedisClient(env.REDIS_URL);
@@ -52,7 +56,7 @@ export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<R
   const knowledge = new InMemoryKnowledgeProvider();
   const slots = new SlotManager();
   const customerChat = createCustomerChatProvider(env);
-  const agent = new DefaultAgentRuntime(tenantRuntime, slots, customerChat);
+  const agent = new DefaultAgentRuntime(tenantRuntime, slots, customerChat, skills);
   const tools = new ToolExecutor(toolRegistry, outputMappings, new PostgresTenantToolStore(db.db));
 
   return new RuntimeService({
@@ -86,6 +90,7 @@ function createToolOutputMappings(): ToolOutputMapping[] {
       toolName: "searchProducts",
       fieldToSlot: {
         matchType: "match_type",
+        subjectKey: "product_id",
         results: "matched_products",
       },
     },

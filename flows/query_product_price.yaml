@@ -1,0 +1,22 @@
+name: query_product_price
+intent: query_product_price
+initial_state: collect_product_query
+states:
+  collect_product_query:
+    slot: product_query
+    prompt: 请提供需要查询价格的商品名称或规格。
+    next: search_product_price
+    terminal: false
+  search_product_price:
+    tool:
+      name: searchProducts
+      input:
+        query: $slots.product_query
+    policy:
+      skillIds:
+        - price-negotiation
+      allowedTools:
+        - searchProducts
+      commercialClaim: listed_price
+      subjectKeySlot: product_id
+    terminal: false

@@ -8,6 +8,9 @@ import { StoreBackedTenantRuntimeConfigResolver } from "../src/runtime/tenant-ru
 import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
 import { SlotManager } from "../src/slot/slot-manager.js";
 import { createRuntimeContext, createSessionState } from "../src/runtime/runtime-context.js";
+import { loadSkillsFromDirectory } from "../src/policy/skills/skill-loader.js";
+import { SkillRegistry } from "../src/policy/skills/skill-registry.js";
+import { SkillRuntime } from "../src/policy/skills/skill-runtime.js";
 import { message, testIntentDefinition } from "./helpers.js";
 
 describe("DefaultAgentRuntime", () => {
@@ -151,6 +154,93 @@ describe("DefaultAgentRuntime", () => {
         confidence: 1,
         initialSlots: { product_spec: "claude" }
       }]
+    });
+  });
+
+  it("lets a high-risk price policy override a broader recognized flow", async () => {
+    const flows = new FlowRegistry(await loadFlowsFromDirectory("flows"));
+    const intents: IntentRecognitionAdapter = {
+      recognize: async () => ({ intent: "query_product", confidence: 1 })
+    };
+    const skills = new SkillRuntime(new SkillRegistry(await loadSkillsFromDirectory("conversation-skills")));
+    const agent = new DefaultAgentRuntime(flows, intents, new SlotManager(), undefined, "客服 010", skills);
+    const incoming = message("这个还能便宜点吗");
+    const session = createSessionState(incoming);
+    const context = createRuntimeContext(
+      incoming,
+      session,
+      { id: "user-1", tenantId: "tenant-1", profile: {} },
+      {
+        id: "tenant-1",
+        settings: {
+          conversationSkillPolicies: {
+            priceNegotiation: { strategy: "fixed_price", requiredSubject: false }
+          }
+        }
+      }
+    );
+
+    await expect(agent.decide(context)).resolves.toMatchObject({
+      decisions: [{ type: "reply", reply: expect.stringContaining("不能直接承诺额外优惠") }],
+      policy: { primarySkill: "price-negotiation", action: "hold_price" }
+    });
+  });
+
+  it("interrupts an active flow for a configured price evaluation flow", async () => {
+    const flows = new FlowRegistry([
+      ...(await loadFlowsFromDirectory("flows")),
+      {
+        name: "merchant_price_evaluation",
+        intent: "merchant_price_evaluation",
+        initial_state: "collect_condition",
+        states: {
+          collect_condition: { slot: "pricing_condition", prompt: "请提供评估条件。", terminal: false }
+        }
+      }
+    ]);
+    const skills = new SkillRuntime(new SkillRegistry(await loadSkillsFromDirectory("conversation-skills")));
+    const agent = new DefaultAgentRuntime(
+      flows,
+      { recognize: async () => undefined },
+      new SlotManager(),
+      undefined,
+      "客服 010",
+      skills
+    );
+    const incoming = message("这个价格能优惠吗");
+    const session = createSessionState(incoming);
+    session.activeFlow = {
+      flowName: "return_product",
+      currentState: "collect_order",
+      slots: {},
+      completed: false
+    };
+    const context = createRuntimeContext(
+      incoming,
+      session,
+      { id: "user-1", tenantId: "tenant-1", profile: {} },
+      {
+        id: "tenant-1",
+        settings: {
+          conversationSkillPolicies: {
+            priceNegotiation: {
+              strategy: "business_evaluation",
+              targetIntent: "merchant_price_evaluation",
+              requiredSubject: false
+            }
+          }
+        }
+      }
+    );
+
+    await expect(agent.decide(context)).resolves.toMatchObject({
+      decisions: [{
+        type: "interrupt_flow",
+        fromFlowName: "return_product",
+        toFlowName: "merchant_price_evaluation",
+        intent: "merchant_price_evaluation"
+      }],
+      policy: { action: "request_business_evaluation" }
     });
   });
 

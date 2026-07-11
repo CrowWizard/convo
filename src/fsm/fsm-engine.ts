@@ -4,7 +4,14 @@ import { TransitionEvaluator } from "./transition-evaluator.js";
 
 export type FsmAdvanceResult =
   | { type: "prompt"; reply: string; stateName: string }
-  | { type: "tool"; toolName: string; input: Record<string, unknown>; nextState: string | undefined; stateName: string }
+  | {
+      type: "tool";
+      toolName: string;
+      input: Record<string, unknown>;
+      nextState: string | undefined;
+      stateName: string;
+      policy: FlowStateDefinition["policy"];
+    }
   | { type: "completed"; reply: string; stateName: string };
 
 export class FsmEngine {
@@ -65,7 +72,8 @@ export class FsmEngine {
         toolName: state.tool.name,
         input: state.tool.input,
         nextState: state.next,
-        stateName: activeFlow.currentState
+        stateName: activeFlow.currentState,
+        policy: state.policy
       };
     }
 

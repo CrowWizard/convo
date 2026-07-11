@@ -1,0 +1,58 @@
+id: price-negotiation
+version: 1
+mode: realtime
+kind: primary
+priority: 100
+triggers:
+  intents:
+    - ask_discount
+    - negotiate_price
+  keywords:
+    - 便宜
+    - 优惠
+    - 折扣
+    - 打折
+    - 降价
+    - 最低价
+    - 再低
+    - 贵了
+    - 预算不够
+    - 砍价
+requiredContext: []
+stateReads:
+  - session.policyState.skills.priceNegotiation.requestCount
+  - session.policyState.skills.priceNegotiation.subjectKey
+  - session.policyState.skills.priceNegotiation.lastRequestAt
+stateWrites:
+  - session.policyState.skills.priceNegotiation
+defaultAction: label_then_probe
+actionRules:
+  - path: session.policyState.skills.priceNegotiation.requestCount
+    gte: 3
+    action: hold_price
+allowedActions:
+  - label_then_probe
+  - check_price_authority
+  - request_business_evaluation
+  - hold_price
+  - offer_alternative
+  - confirm_discount_offer
+  - handoff_to_human
+allowedTools: []
+constraints:
+  - 不得承诺未经确认的优惠
+  - 不得虚构原价、库存或赠品
+  - 一次最多询问一个问题
+  - 固定价格商品不得使用自由报价策略
+rendererHints:
+  tone: warm
+  length: short
+  maxSentences: 2
+  fallbackReplies:
+    label_then_probe: 理解您想要更合适的价格，您看的是哪款？
+    check_price_authority: 我按当前商户配置帮您核对价格条件。
+    request_business_evaluation: 这个价格需要结合您提供的条件进一步评估，我先按商户流程帮您处理。
+    hold_price: 当前资料只支持现有标价，我不能直接承诺额外优惠。
+    offer_alternative: 当前资料没有更多优惠信息，我可以按商户提供的方案帮您继续处理。
+    confirm_discount_offer: 优惠结果已经由商户授权信息确认，我按确认结果给您处理。
+    handoff_to_human: 当前价格需要人工确认，我已记录为待处理。

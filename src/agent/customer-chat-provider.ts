@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
+import type { PolicyDecision } from "../policy/policy-decision.js";
 
 export type CustomerChatProvider = {
   reply(text: string, context: RuntimeContext, agent?: CustomerChatAgent): Promise<string | undefined>;
@@ -8,6 +9,7 @@ export type CustomerChatAgent = {
   name: string;
   personaPrompt?: string | undefined;
   businessContext?: string | undefined;
+  policy?: PolicyDecision | undefined;
 };
 
 export type OpenAICompatibleCustomerChatConfig = {
@@ -30,6 +32,7 @@ function buildSalesSystemPrompt(agent: CustomerChatAgent = { name: defaultSalesA
   const baseRules = [
     agent.personaPrompt,
     agent.businessContext === undefined ? undefined : `商户业务资料：\n${agent.businessContext}`,
+    agent.policy === undefined ? undefined : formatPolicyPrompt(agent.policy),
     `你是${agent.name}，正在和客户进行一对一售前私聊。`,
     `自称必须使用“${agent.name}”，不要说“线上客服助手”。`,
     "语气像淘宝店主私聊，短句、自然、接地气，不要像 AI 助手或客服模板。",
@@ -42,6 +45,19 @@ function buildSalesSystemPrompt(agent: CustomerChatAgent = { name: defaultSalesA
   ];
 
   return baseRules.filter((line): line is string => line !== undefined && line.length > 0).join("\n");
+}
+
+function formatPolicyPrompt(policy: PolicyDecision): string {
+  const skillNames = [policy.primarySkill, ...policy.supportingSkills].filter((value): value is string => value !== null);
+  const hints = Object.entries(policy.rendererHints)
+    .filter(([, value]) => typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    .map(([key, value]) => `${key}=${String(value)}`);
+
+  return [
+    `本轮策略：skills=${skillNames.join(",") || "none"}，action=${policy.action}。`,
+    policy.constraints.length === 0 ? undefined : `必须遵守：${policy.constraints.join("；")}`,
+    hints.length === 0 ? undefined : `表达要求：${hints.join("；")}`
+  ].filter((line): line is string => line !== undefined).join("\n");
 }
 
 export class OpenAICompatibleCustomerChatProvider implements CustomerChatProvider {

@@ -1,0 +1,513 @@
+主要缺点
+缺点 1：它现在偏“商业安全”，不够“对话策略”
+
+这份方案最大的问题是：安全边界很强，但真人客服策略还薄。
+
+它重点解决的是：
+
+能不能报价
+报价从哪里来
+Tool 能不能调用
+证据是否可信
+冲突时怎么办
+
+但你最头疼的是：
+
+客户不回答槽位怎么办
+客户闲聊怎么办
+客户连续砍价怎么办
+客户不耐烦怎么办
+什么时候停问
+什么时候转移话题
+什么时候主动引导
+怎么不像 AI
+
+这些在文档里只覆盖了一小部分，比如 empathy 连续抑制、最多一个问题、最多两句话。
+
+这还不够。
+
+它现在更像：
+
+Commercial Safety Runtime
+
+不是完整的：
+
+Human Conversation Policy Runtime
+缺点 2：StateTracker 还缺“用户行为信号”
+
+现在状态里有价格请求次数、handoff 状态、empathy lastUsedAt 等，这些是有用的。
+
+但还缺一层更关键的东西：UserAct / Signal。
+
+你需要先识别用户这句话到底是什么行为：
+
+type UserSignal =
+  | "price_objection"
+  | "budget_probe"
+  | "competitor_compare"
+  | "slot_answer"
+  | "slot_avoidance"
+  | "smalltalk"
+  | "side_question"
+  | "complaint"
+  | "impatience"
+  | "trust_question"
+  | "purchase_intent"
+  | "low_intent_bargaining";
+
+举例：
+
+客户：太贵了
+signal = price_objection
+
+客户：你们今天上班吗？
+signal = side_question / smalltalk
+
+客户：先不说这个
+signal = slot_avoidance
+
+客户：别人家 80
+signal = competitor_compare
+
+客户：算了
+signal = disengagement
+
+现在方案有 Skill 匹配，但没有把这些行为信号作为一等公民。
+这会导致后面策略判断不细。
+
+缺点 3：槽位策略还不够
+
+你之前最关心的是：
+
+多槽位
+收集槽位时穿插家常
+客户不回答
+客户是不是不想回答
+多问会不会生气
+
+这份方案里没有一个完整的 Slot Policy。
+
+建议加：
+
+type SlotState = {
+  name: string;
+  required: boolean;
+  sensitivity: "low" | "medium" | "high";
+  askCount: number;
+  ignoredCount: number;
+  lastAskedAt?: string;
+  alternatives: string[];
+  canSkip: boolean;
+  reasonRequired?: string;
+  value?: unknown;
+};
+
+以及：
+
+type SlotPolicyDecision =
+  | "ask_once"
+  | "explain_and_ask"
+  | "offer_alternative"
+  | "skip_slot"
+  | "pause_slot_collection"
+  | "handoff";
+
+否则系统很容易变成：
+
+当前 Flow 需要 product_id
+→ 一直问 product_id
+
+真人客服不是这样。
+
+真人客服会：
+
+第一次：您看的是哪款呀？
+第二次：没事，发个截图也行。
+第三次：那我先按您说的大概情况帮您看。
+缺点 4：谈判策略还只是“价格权限策略”，不是真正的 Negotiation Policy
+
+当前价格策略有五类：
+
+listed_price_only
+fixed_price
+tool_authority
+business_evaluation
+human_only
+
+这很适合控制“能不能报价”。
+
+但它不是完整的谈判策略。
+
+真正的谈判状态还应该有：
+
+type NegotiationState = {
+  priceRequestCount: number;
+  customerBudget?: string;
+  targetPrice?: string;
+  competitorPrice?: string;
+  competitorProduct?: string;
+  quantity?: string;
+  purchaseIntent: "low" | "medium" | "high";
+  urgency?: "low" | "medium" | "high";
+  discountGiven: boolean;
+  lastConcession?: string;
+  stage:
+    | "first_objection"
+    | "budget_probe"
+    | "value_compare"
+    | "alternative_offer"
+    | "firm_hold"
+    | "handoff";
+};
+
+否则它只能做到：
+
+第 1 次砍价：hold_price
+第 3 次砍价：offer_alternative
+
+但真人销售会先判断：
+
+他是真没预算？
+他是在试探底价？
+他拿竞品压价？
+他只是随口砍？
+他是不是马上要买？
+他要的是低价，还是安全感？
+
+这些才是销售策略。
+
+缺点 5：Handoff pending 全冻结太硬
+
+方案里写的是，一旦：
+
+handoff.status = pending
+
+Runtime 就冻结自动处理，不继续 Intent 路由，不继续 Skill 决策，不启动 Flow，不调用 Tool，不再输出新的商业结论。
+
+这个对商业安全是好事，但对用户体验可能太硬。
+
+比如客户之后问：
+
+那你们几点下班？
+
+系统如果只回复：
+
+该会话正在等待人工确认，暂不继续自动处理。
+
+就会很像机器人。
+
+建议改成两层冻结：
+
+handoffFreeze: {
+  commercialDecision: true;  // 冻结报价、优惠、承诺
+  generalConversation: false; // 普通礼貌回复、补充信息仍可处理
+}
+
+也就是说：
+
+价格/承诺类问题：冻结
+普通说明/补充信息/礼貌回应：可以答
+
+比如：
+
+价格这块我已经帮您记录等人工确认了。
+我们这边今天正常在线，您也可以先把数量发我，我一起备注上。
+
+这样更像真人客服。
+
+缺点 6：固定 Renderer 太安全，但可能更像 AI
+
+方案里商业 Tool 回复使用固定 Renderer，最多一个问题、最多两句话、不输出内部 action。
+
+这个对安全很好，但要小心：固定 Renderer 容易产生模板味。
+
+你要的是“真人客服”，所以建议 Renderer 分两层：
+
+1. Safety Renderer
+确保不能说错商业事实
+
+2. Human Style Renderer
+把安全事实包装成自然客服话术
+
+比如 Safety 层输出：
+
+{
+  "fact": "商品展示价为 ￥39.90",
+  "cannotClaim": ["最低价", "专属报价", "可优惠"],
+  "allowedNextAction": "ask_quantity_or_offer_help"
+}
+
+Human Style 层再生成：
+
+这款页面标的是 ￥39.90。您要是方便说下数量，我可以再帮您看看有没有更合适的方案。
+
+不要让固定 Renderer 直接变成：
+
+该商品当前展示价格为 ￥39.90。请问您是否需要继续咨询？
+
+这就 AI 味很重。
+
+缺点 7：Skill 生命周期还不完整
+
+现在有 Primary、Supporting、suspendSkills、active Flow allowlist，这些是好的。
+
+但 Skill 还应该有生命周期：
+
+type SkillLifecycle = {
+  canEnter(ctx): boolean;
+  canContinue(ctx): boolean;
+  shouldSuspend(ctx): boolean;
+  shouldResume(ctx): boolean;
+  shouldExit(ctx): boolean;
+  cooldown?: number;
+  maxTurns?: number;
+};
+
+例如 price_negotiation：
+
+进入：客户提出价格异议
+继续：客户继续砍价 / 讨论预算
+暂停：客户问售后、真假、发货
+恢复：售后问题回答完，客户又回到价格
+退出：客户接受价格 / 转人工 / 明确不买
+
+现在的 suspendSkills 还比较像结果字段，不像真正 runtime 生命周期。
+
+缺点 8：缺少“对话节奏”指标
+
+你前面说得很对：像不像真人，和模型智商关系不大，和策略关系更大。
+
+这份方案里有：
+
+最多一个问题
+最多两句话
+十分钟内不重复共情
+不连续道歉
+
+这些是好规则。
+
+但还不够。建议加一个 ConversationRhythmState：
+
+type ConversationRhythmState = {
+  botQuestionStreak: number;
+  botExplanationStreak: number;
+  userShortReplyStreak: number;
+  userAvoidanceStreak: number;
+  lastBotAction: string;
+  lastUserSignal: string;
+  frictionScore: number;
+};
+
+策略：
+
+连续问了 2 次，就不要再问
+客户连续短句，回复也要短
+客户回避槽位，暂停收集
+客户抱怨，先安抚，不推进
+客户闲聊，先接住，再轻拉回
+
+这才是“真人感”的核心。
+
+我建议怎么改
+改进 1：保留现在的 CommercialEvidence，不要推倒
+
+这份方案的商业证据层是值得保留的。
+
+保留这些：
+
+CommercialEvidence
+CommercialResolution
+Flow policy allowlist
+ToolPolicy
+Tool 自由 reply 不覆盖 evidence
+商品展示价不能升级为客户报价
+冲突进入 handoff
+
+这些是底座，不要删。
+
+改进 2：在 StateTracker 前后加 Signal Detector
+
+当前链路是：
+
+StateTracker
+→ Intent Recognition
+→ SkillRuntime
+
+我建议改成：
+
+IncomingMessage
+→ Context Builder
+→ Signal Detector
+→ StateTracker
+→ SkillRuntime / Policy Engine
+
+Signal Detector 可以先用 LLM，也可以规则 + LLM：
+
+{
+  "signals": [
+    "price_objection",
+    "competitor_compare"
+  ],
+  "entities": {
+    "competitorPrice": "80",
+    "productMentioned": "同款"
+  },
+  "userMood": "hesitant",
+  "isInterruptingActiveFlow": true,
+  "isAnsweringActiveSlot": false
+}
+
+后面的 Skill 不要直接读原始 message，而是读 signals。
+
+改进 3：把 SkillDecision 扩展成完整 PolicyDecision
+
+现在已经有 PolicyDecision 文件，但建议你的输出固定成：
+
+type ConversationPolicyDecision = {
+  primarySkill: string;
+  supportingSkills: string[];
+  suspendSkills: string[];
+
+  nextAction:
+    | "answer_directly"
+    | "ask_slot"
+    | "label_then_probe"
+    | "empathize_then_redirect"
+    | "smalltalk_then_resume"
+    | "hold_price"
+    | "offer_alternative"
+    | "check_price_authority"
+    | "request_business_evaluation"
+    | "stop_asking_slot"
+    | "handoff_to_human";
+
+  allowedTools: string[];
+  forbiddenTools: string[];
+
+  responseStrategy: {
+    tone: "casual" | "warm" | "firm" | "professional";
+    maxSentences: 1 | 2 | 3;
+    maxQuestions: 0 | 1;
+    shouldSoundHuman: true;
+    avoidPhrases: string[];
+  };
+
+  statePatch: {
+    incrementPriceRequestCount?: boolean;
+    markSlotIgnored?: string;
+    pauseActiveSlot?: boolean;
+    setHandoffPending?: boolean;
+  };
+
+  safetyConstraints: string[];
+};
+
+这样你的 runtime 才会越来越稳定。
+
+改进 4：补 5 个真正的 Conversation Skills
+
+现在有：
+
+price-negotiation
+trust-building
+empathy
+
+我建议下一步补这几个：
+
+polite-slot-filling
+smalltalk-redirect
+emotion-recovery
+conversation-rhythm
+intent-switching
+
+优先级：
+
+第一优先：polite-slot-filling
+
+解决：
+
+客户不回答槽位
+客户回避
+槽位敏感
+多问会不会烦
+第二优先：smalltalk-redirect
+
+解决：
+
+收集槽位时穿插家常
+旁路问题
+聊着聊着跑题
+第三优先：emotion-recovery
+
+解决：
+
+客户不耐烦
+客户质疑
+客户抱怨
+第四优先：conversation-rhythm
+
+解决：
+
+AI 一直推进任务
+AI 每轮都问问题
+回复太标准
+第五优先：intent-switching
+
+解决：
+
+当前在问产品
+客户突然问价格
+客户突然问售后
+客户突然砍价
+回答完怎么回到原流程
+改进 5：价格谈判不要只看 requestCount
+
+当前 requestCount=1/2/3 的设计有用，但太粗。
+
+建议 price-negotiation 输出更细动作：
+
+type PriceNegotiationAction =
+  | "acknowledge_price_concern"
+  | "ask_budget"
+  | "ask_quantity"
+  | "ask_competitor_context"
+  | "explain_value"
+  | "hold_price"
+  | "offer_alternative"
+  | "check_authority"
+  | "handoff";
+
+例子：
+
+客户：太贵了
+→ acknowledge_price_concern + ask_budget
+
+客户：别人家 80
+→ ask_competitor_context
+
+客户：最低多少
+→ avoid_bottom_price + ask_quantity_or_budget
+
+客户：再便宜点我就下单
+→ check_authority
+
+客户：你就说最低
+→ firm_hold + offer_alternative
+
+这比单纯第几次砍价更像真人销售。
+
+改进 6：测试要加“行为测试”，不是只测安全
+
+现在测试覆盖很多商业安全场景，比如跨租户 evidence、过期 evidence、Tool reply 不能覆盖商业 evidence、Supporting 不改变 Primary、pending handoff 冻结自动处理等。
+
+这些很好，但还要加行为测试：
+
+客户连续两次不回答槽位，系统停止追问
+客户闲聊后，系统先接住再轻拉回
+客户问售后打断价格 Flow，回答后恢复
+客户连续砍价三次，系统不再让价
+客户说“算了”，系统降低推进力度
+客户短句敷衍，系统回复变短
+客户不耐烦，系统不再问新槽位
+
+这是你想要“真人客服”的关键评测。

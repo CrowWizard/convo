@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CommercialEvidence } from "../policy/evidence/commercial-evidence.js";
 import type { Tool } from "./tool.js";
 import type { ProductCatalog, ProductEntry } from "../catalog/product-catalog.js";
 
@@ -6,6 +7,10 @@ const searchProductsInputSchema = z.object({
   query: z.string().min(1).describe("搜索关键词，如产品名、规格、品类"),
   category: z.string().optional().describe("品类筛选，如 ai_api、xianyu、digital"),
   quantity_hint: z.string().optional().describe("量级意向：大量/少量/样品"),
+});
+
+const getProductByIdInputSchema = z.object({
+  productId: z.string().min(1).describe("当前租户商品 ID")
 });
 
 const formatProductReplyInputSchema = z.object({
@@ -29,13 +34,39 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
           parsed.category
         );
 
+        const evidence = result.results.flatMap((product) => createCatalogEvidence(product));
+        context.temp.commercialEvidence.push(...evidence);
+
         return {
           matchType: result.matchType,
           matchCount: result.results.length,
+          subjectKey: result.matchType === "single" ? result.results[0]?.id : undefined,
           results: result.results.map(formatProductSummary),
+          evidence,
           quantity_hint: parsed.quantity_hint,
         };
       },
+    },
+    {
+      name: "getProductById",
+      description: "按当前租户商品 ID 查询有效商品，并返回商品和可售 SKU 的结构化商业证据。",
+      schema: getProductByIdInputSchema,
+      execute: async (input, context) => {
+        const parsed = input as z.infer<typeof getProductByIdInputSchema>;
+        const product = await catalog.getById(context.session.tenantId, parsed.productId);
+
+        if (product === undefined || product.status !== "active") {
+          return { found: false, productId: parsed.productId, evidence: [] };
+        }
+
+        const evidence = createCatalogEvidence(product);
+        context.temp.commercialEvidence.push(...evidence);
+        return {
+          found: true,
+          product: formatProductSummary(product),
+          evidence
+        };
+      }
     },
     {
       name: "formatProductReply",
@@ -47,20 +78,62 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
         const template = parsed.template ?? defaultTemplate;
         const lines = parsed.products.map((p, index) => renderTemplate(template, { ...p, index: index + 1 }));
 
-        let reply = parsed.products.length > 1
+        const reply = parsed.products.length > 1
           ? `有的，我这边查到 ${parsed.products.length} 个相关产品：\n\n${lines.join("\n\n")}`
           : `有的，这款我帮您查到了：\n\n${lines.join("\n\n")}`;
-
-        if (parsed.quantity_hint === "大量" || parsed.quantity_hint === "跑量") {
-          reply += "\n\n量大可以单独问价，具体看数量和参数要求。";
-        }
-
-        reply += "\n\n您要是有具体量程、精度或使用场景，也可以直接发我，我帮您再对一下型号。";
 
         return { reply };
       },
     },
   ];
+}
+
+function createCatalogEvidence(product: ProductEntry): CommercialEvidence[] {
+  const observedAt = new Date().toISOString();
+  const evidence: CommercialEvidence[] = [];
+
+  if (product.price.trim().length > 0) {
+    evidence.push({
+      id: `catalog:${product.tenantId}:${product.id}:listed-price`,
+      claim: "listed_price",
+      subject: {
+        tenantId: product.tenantId,
+        productId: product.id,
+        subjectKey: product.id
+      },
+      classification: "catalog_product_fact",
+      status: "authoritative",
+      value: { text: product.price.trim() },
+      source: { sourceId: `product:${product.id}` },
+      observedAt,
+      constraints: []
+    });
+  }
+
+  for (const sku of getAvailableSkuDetails(product.attributes)) {
+    const skuId = typeof sku.skuId === "string" ? sku.skuId.trim() : "";
+    const price = stringValue(sku.promotionPrice) ?? stringValue(sku.price);
+
+    if (skuId.length === 0 || price === undefined) continue;
+    evidence.push({
+      id: `catalog:${product.tenantId}:${product.id}:sku:${skuId}:current-price`,
+      claim: "current_sku_price",
+      subject: {
+        tenantId: product.tenantId,
+        productId: product.id,
+        skuId,
+        subjectKey: `${product.id}:${skuId}`
+      },
+      classification: "catalog_sku_fact",
+      status: "authoritative",
+      value: { text: price },
+      source: { sourceId: `product:${product.id}:sku:${skuId}` },
+      observedAt,
+      constraints: []
+    });
+  }
+
+  return evidence;
 }
 
 function formatProductSummary(p: ProductEntry): Record<string, unknown> {
@@ -146,6 +219,12 @@ function renderSkuDetails(value: unknown): string {
     .filter((text) => text.length > 0)
     .slice(0, 8)
     .join("；");
+}
+
+function stringValue(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const result = String(value).trim();
+  return result.length > 0 ? result : undefined;
 }
 
 function toRecord(value: unknown): Record<string, unknown> {

@@ -1,0 +1,42 @@
+id: empathy
+version: 1
+mode: realtime
+kind: supporting
+priority: 50
+triggers:
+  intents:
+    - complain
+    - negotiate_price
+  keywords:
+    - 不满意
+    - 失望
+    - 生气
+    - 着急
+    - 麻烦
+    - 太贵
+    - 贵了
+    - 便宜
+    - 预算不够
+requiredContext: []
+stateReads: []
+stateWrites: []
+defaultAction: empathize_then_redirect
+actionRules: []
+allowedActions:
+  - label_then_probe
+  - empathize_then_redirect
+  - summarize_concern
+allowedTools: []
+constraints:
+  - 先确认客户感受，再提供方案
+  - 不夸大客户情绪
+  - 不连续道歉
+  - 不使用模板化客服表达
+rendererHints:
+  acknowledgeEmotion: true
+  useCustomerWords: true
+  tone: calm
+  fallbackReplies:
+    label_then_probe: 理解您的顾虑，您最希望先解决哪一点？
+    empathize_then_redirect: 理解您的顾虑，您最希望先解决哪一点？
+    summarize_concern: 我先确认一下，您主要担心的是当前处理结果不符合预期，对吗？
