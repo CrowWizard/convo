@@ -49,7 +49,7 @@ export async function applyPreviewItems(db: AppDatabase, tenantId: string, jobId
   let appliedCount = 0;
 
   for (const row of rows) {
-    if (row.tenantId !== tenantId || (row.action !== "create" && row.action !== "update")) continue;
+    if (row.tenantId !== tenantId || !["create", "update", "skip_locked"].includes(row.action)) continue;
     const parsed = productInputSchema.safeParse(row.product);
     if (!parsed.success) continue;
     const product = normalizeProductInput(parsed.data);
@@ -140,7 +140,10 @@ function serializeProduct(row: typeof products.$inferSelect): Record<string, unk
   };
 }
 
-function sourceAttributePatch(attributes: Record<string, unknown>): Record<string, unknown> {
+export function sourceAttributePatch(
+  attributes: Record<string, unknown>,
+  existingAttributes: Record<string, unknown> = {}
+): Record<string, unknown> {
   const keys = [
     "sourcePlatform",
     "sourceUrl",
@@ -149,9 +152,24 @@ function sourceAttributePatch(attributes: Record<string, unknown>): Record<strin
     "itemId",
     "extractionConfidence",
     "extractionWarnings",
-    "lastImportedAt"
+    "lastImportedAt",
+    "snapshotId",
+    "schemaVersion",
+    "capturedAt"
   ];
-  return Object.fromEntries(keys.filter((key) => key in attributes).map((key) => [key, attributes[key]]));
+  const patch = Object.fromEntries(keys.filter((key) => key in attributes).map((key) => [key, attributes[key]]));
+  const nestedFields = {
+    source: ["platform", "url", "itemId"],
+    diagnostics: ["collectorVersion", "warnings", "errors", "details"]
+  } as const;
+
+  for (const [key, allowedFields] of Object.entries(nestedFields)) {
+    if (!(key in attributes)) continue;
+    const incoming = toRecord(attributes[key]);
+    const filtered = Object.fromEntries(allowedFields.filter((field) => field in incoming).map((field) => [field, incoming[field]]));
+    patch[key] = { ...toRecord(existingAttributes[key]), ...filtered };
+  }
+  return patch;
 }
 
 async function updateLockedProductSourceFields(
@@ -161,7 +179,7 @@ async function updateLockedProductSourceFields(
   existingAttributes: Record<string, unknown>
 ): Promise<void> {
   await db.update(products).set({
-    attributes: { ...existingAttributes, ...sourceAttributePatch(product.attributes), manualLock: true },
+    attributes: { ...existingAttributes, ...sourceAttributePatch(product.attributes, existingAttributes), manualLock: true },
     updatedAt: new Date()
   }).where(and(eq(products.tenantId, tenantId), eq(products.id, product.id)));
 }

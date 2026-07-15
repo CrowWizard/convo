@@ -11,9 +11,20 @@
 ```text
 manifest.json          Chrome MV3 插件声明
 src/content.js         页面识别、字段抽取、悬浮分析 UI
-src/background.js      调用页面分析 API
+src/background.js      保存 Upload Code 并调用商品快照上传 API
 mock-server.mjs        本地 mock 服务端
 ```
+
+## Upload Code 上传
+
+插件与 `extensions/item-snapshot` 使用同一上传协议。先在后台商品导入页生成一次性 Upload Code，再打开支持的商品详情页：
+
+1. 首次点击“配置 Upload Code”时，在提示框粘贴后台生成的完整 Upload Code。
+2. 插件将 Upload Code 保存到 `chrome.storage.local`，并与现有可配置的 `apiBaseUrl` 组合上传。
+3. 上传请求发送到 `/api/admin/product-import/snapshot-sessions/:sessionId/upload`，页面采集失败或网络上传失败后再次点击会复用同一份待上传快照。
+4. Upload Code 无效、被作废或过期时，按钮显示“Upload Code 已失效”，插件清除旧 Code，下次点击要求重新配置。
+
+`apiBaseUrl` 未配置时继续使用插件现有默认值，不需要登录绑定或 Plugin Token。
 
 ## 1688 / Alibaba / 淘宝 / 天猫复刻采集
 
@@ -89,15 +100,9 @@ http://localhost:3000/api/plugin/page-analysis/analyze
 1688 / Alibaba / 淘宝 / 天猫 / AliExpress / Temu
 ```
 
-页面右侧会出现“分析”按钮。点击后：
+页面右侧会出现商品上传按钮。首次点击配置 Upload Code，随后插件采集当前商品并上传到对应的后台快照会话。上传成功后可在后台导入任务中预览、修订并应用商品数据。
 
-```text
-1. 控制台输出 page analyze payload
-2. mock server 终端输出收到的 platform/pageType/title/images
-3. 页面右侧面板展示评分、检查项、建议
-```
-
-如果只有按钮出现，但 mock server 没有收到 payload，说明链路没有跑通。
+如果按钮显示“Upload Code 已失效”，需要在后台重新生成 Code 后再次点击配置；普通上传失败可直接重试，插件会复用 `pendingSnapshot`，避免重复采集并保持同一 `snapshotId`。
 
 ## 当前限制
 

@@ -9,26 +9,11 @@
     "128": "icons/icon-128.png"
   },
   "permissions": ["storage"],
-  "host_permissions": [
-    "https://*.1688.com/*",
-    "https://*.alicdn.com/*",
-    "https://*.alibaba.com/*",
-    "https://*.taobao.com/*",
-    "https://*.tmall.com/*",
-    "https://itemcdn.tmall.com/*",
-    "http://154.12.95.37:8080/*"
-  ],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "src/background.js"
   },
   "content_scripts": [
-    {
-      "matches": [
-        "http://154.12.95.37:8080/*"
-      ],
-      "js": ["src/auth-content.js"],
-      "run_at": "document_idle"
-    },
     {
       "matches": [
         "https://*.1688.com/*",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { registerProductAdminRoutes } from "../src/admin/http/product-admin-routes.js";
 import type { AppDatabase } from "../src/db/drizzle.js";
+import { sourceAttributePatch } from "../src/products/import/diff-apply.js";
 import {
   buildTaobaoProductFromSnapshot,
   extractTaobaoItemId,
@@ -195,6 +196,44 @@ describe("Product import taobao helpers", () => {
     expect(result.product.stock).toBe("待商家确认");
     expect(result.warnings).toContain("页面可能触发登录、验证码或风控提示");
     expect(result.warnings).toContain("详情页未抽取到商品标题");
+  });
+});
+
+describe("Product import locked attribute merge", () => {
+  it("only merges source metadata and preserves nested manual fields", () => {
+    const patch = sourceAttributePatch({
+      source: { platform: "taobao", url: "https://item.taobao.com/item.htm?id=1", manualLabel: "incoming" },
+      diagnostics: { warnings: ["new"] },
+      snapshotId: "snapshot-1",
+      schemaVersion: "ecom-product-snapshot/v1",
+      capturedAt: "2026-07-11T12:00:00.000Z",
+      sourceJobId: "job-2",
+      pricing: { current: 1 },
+      seller: { name: "incoming seller" },
+      businessField: "incoming"
+    }, {
+      source: { manualLabel: "kept", channel: "admin" },
+      diagnostics: { reviewedBy: "account-1" },
+      pricing: { current: 999 },
+      businessField: "manual"
+    });
+
+    expect(patch).toEqual({
+      source: {
+        manualLabel: "kept",
+        channel: "admin",
+        platform: "taobao",
+        url: "https://item.taobao.com/item.htm?id=1"
+      },
+      diagnostics: { reviewedBy: "account-1", warnings: ["new"] },
+      snapshotId: "snapshot-1",
+      schemaVersion: "ecom-product-snapshot/v1",
+      capturedAt: "2026-07-11T12:00:00.000Z",
+      sourceJobId: "job-2"
+    });
+    expect(patch).not.toHaveProperty("pricing");
+    expect(patch).not.toHaveProperty("seller");
+    expect(patch).not.toHaveProperty("businessField");
   });
 });
 

@@ -1,7 +1,10 @@
 (function () {
   const ROOT_ID = "our-page-analyzer-root";
   const PANEL_ID = "our-page-analyzer-panel";
+  const SNAPSHOT_SCHEMA_VERSION = "ecom-product-snapshot/v1";
+  const COLLECTOR_VERSION = "0.1.0";
   let pageContextData;
+  let pendingSnapshot;
 
   function requestPageContextData(timeout = 1500) {
     const requestId = crypto.randomUUID();
@@ -1393,34 +1396,122 @@
     };
   }
 
-  function buildAnalyzeRequest() {
-    const url = new URL(location.href);
-    const platform = detectPlatform(url);
-    const pageType = detectPageType(url);
+  function toOptionalText(value, maxLength = 500) {
+    const normalized = cleanText(value);
+    return normalized ? normalized.slice(0, maxLength) : undefined;
+  }
+
+  function toMoney(value) {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+    const normalized = toOptionalText(value, 100);
+    return normalized || undefined;
+  }
+
+  function toValidUrl(value) {
+    const normalized = absoluteUrl(value);
+    if (!normalized || normalized.length > 2048 || !/^https?:/i.test(normalized)) return undefined;
+    return normalized;
+  }
+
+  function normalizeAttributes(items) {
+    const attributes = {};
+
+    for (const item of items || []) {
+      const name = toOptionalText(item.attrName || item.name, 500);
+      const value = toOptionalText(item.attrValue || item.value, 10000);
+      if (!name || !value || Object.keys(attributes).length >= 100) continue;
+      attributes[name] = value;
+    }
+
+    return attributes;
+  }
+
+  function normalizeVariants(result) {
+    const variants = [];
+
+    for (const [key, item] of Object.entries(result.skuPriceStore || {}).slice(0, 500)) {
+      const title = toOptionalText(item.skuGroup, 500);
+      const hasStock = item.storeNumber !== "" && item.storeNumber !== null && item.storeNumber !== undefined;
+      const stockValue = hasStock ? Number(item.storeNumber) : NaN;
+      variants.push({
+        id: toOptionalText(item.storeCode || key, 500) || key,
+        title,
+        sku: toOptionalText(item.storeCode, 500),
+        price: toMoney(item.price),
+        stock: Number.isInteger(stockValue) && stockValue >= 0 && stockValue <= 1000000000 ? stockValue : null,
+        available: Number.isInteger(stockValue) && stockValue >= 0 ? stockValue > 0 : undefined,
+        attributes: title ? { specification: title } : {}
+      });
+    }
+
+    return variants;
+  }
+
+  function normalizeToProductSnapshot(platform, collected) {
+    if (!["1688", "icbu", "taobao", "tmall"].includes(platform)) throw new Error("不支持的商品平台");
+
+    const detail = collected?.saveRecordDetail || {};
+    const result = detail.result || {};
+    const itemId = toOptionalText(result.productId || collected?.fmtData?.goodsId, 500);
+    const title = toOptionalText(result.title || detail.productName, 1000);
+    if (!itemId) throw new Error("未识别商品 ID，无法上传");
+    if (!title) throw new Error("未识别商品标题，无法上传");
+
+    const images = Array.from(new Set([...(result.images || []), ...(result.goodImages || [])]
+      .map(toValidUrl).filter(Boolean))).slice(0, 100);
+    const videos = Array.from(new Set([result.videoUrl, result.originVideoUrl]
+      .map(toValidUrl).filter(Boolean))).slice(0, 20);
+    const attributes = normalizeAttributes(result.attr);
+    const variants = normalizeVariants(result);
+    const sellerSource = collected?.fmtData?.sellerInfo || {};
+    const sellerUrl = toValidUrl(sellerSource.storeURL || result.storeURL);
+    const descriptionHtml = typeof result.detail === "string" && !result.detailIsUrl ? result.detail.slice(0, 200000) : undefined;
+    const descriptionText = toOptionalText(descriptionHtml ? new DOMParser().parseFromString(descriptionHtml, "text/html").body.textContent : "", 50000) || "";
+    const warnings = [];
+    if (!images.length) warnings.push("media.images_missing");
+    if (!variants.length) warnings.push("variants_missing");
+    if (!descriptionText && !descriptionHtml) warnings.push("description_missing");
+    if (toMoney(result.price) === undefined) warnings.push("pricing.current_missing");
 
     return {
-      requestId: crypto.randomUUID(),
-      plugin: {
-        name: "our-page-analyzer",
-        version: "0.1.0",
-        runtime: "mv3"
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      snapshotId: crypto.randomUUID(),
+      source: { platform, url: location.href, itemId },
+      capturedAt: new Date().toISOString(),
+      title,
+      category: toOptionalText(result.categoryName || result.categoryId, 500),
+      pricing: {
+        current: toMoney(result.activePrice || result.price || result.fobMinPrice) ?? null,
+        original: toMoney(result.oldPrice || result.fobMaxPrice) ?? null,
+        currency: toOptionalText(result.priceUnit || result.fobCurrency || (platform === "icbu" ? "USD" : "CNY"), 16),
+        unit: toOptionalText(result.unit || result.fobUnitType, 500)
       },
-      page: {
-        url: location.href,
-        title: document.title,
-        platform,
-        pageType,
-        lang: document.documentElement.lang || undefined,
-        capturedAt: new Date().toISOString()
+      media: { images, videos },
+      attributes,
+      variants,
+      seller: {
+        id: toOptionalText(sellerSource.sellerId || sellerSource.sellerMemberId || result.sellerId, 500),
+        name: toOptionalText(sellerSource.sellerLoginId || result.sellerLoginId, 500),
+        shopName: toOptionalText(sellerSource.storeName || result.storeName, 500),
+        ...(sellerUrl ? { url: sellerUrl } : {})
       },
-      product: extractProduct(platform),
-      client: {
-        userAgent: navigator.userAgent,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        viewport: {
-          width: window.innerWidth,
-          height: window.innerHeight,
-          devicePixelRatio: window.devicePixelRatio
+      description: { text: descriptionText, ...(descriptionHtml ? { html: descriptionHtml } : {}) },
+      evidence: [
+        { field: "source.itemId", source: result.productId ? "saveRecordDetail.result.productId" : "fmtData.goodsId", value: itemId, confidence: "high" },
+        { field: "title", source: result.title ? "saveRecordDetail.result.title" : "saveRecordDetail.productName", value: title, confidence: "high" },
+        { field: "pricing", source: result.activePrice ? "saveRecordDetail.result.activePrice" : "saveRecordDetail.result.price", confidence: toMoney(result.price) === undefined ? "low" : "medium" },
+        { field: "media", source: "saveRecordDetail.result.images", confidence: images.length ? "medium" : "low" },
+        { field: "variants", source: "saveRecordDetail.result.skuPriceStore", confidence: variants.length ? "medium" : "low" },
+        { field: "attributes", source: "saveRecordDetail.result.attr", confidence: Object.keys(attributes).length ? "medium" : "low" }
+      ],
+      diagnostics: {
+        collectorVersion: COLLECTOR_VERSION,
+        warnings,
+        errors: [],
+        details: {
+          collector: collected?.request?.ptName || platform,
+          pageType: "product_detail",
+          extraction: "legacy_collector_normalized"
         }
       }
     };
@@ -1476,18 +1567,17 @@
     if (!button) return;
 
     const states = {
-      checking: { icon: "…", title: "检查插件状态", detail: "请稍候", mode: "checking" },
-      unbound: { icon: "↗", title: "登录并绑定", detail: "点击打开 Kaka 后台", mode: "bind" },
-      loading: { icon: "↻", title: "正在上传", detail: "正在保存商品数据", mode: "upload" },
-      success: { icon: "✓", title: "上传成功", detail: "点击可再次上传", mode: "upload" },
-      "token-invalid": { icon: "!", title: "Token 已失效", detail: "点击重新登录绑定", mode: "bind" },
-      error: { icon: "!", title: "上传失败", detail: "点击重新上传", mode: "upload" },
-      idle: { icon: "↑", title: "上传商品", detail: "采集并保存到 Kaka", mode: "upload" }
+      checking: { icon: "…", title: "检查 Upload Code", detail: "请稍候" },
+      unconfigured: { icon: "+", title: "配置 Upload Code", detail: "点击输入后台生成的一次性 Code" },
+      loading: { icon: "↻", title: "正在上传", detail: "正在保存商品数据" },
+      success: { icon: "✓", title: "上传成功", detail: "点击可再次上传" },
+      invalid: { icon: "!", title: "Upload Code 已失效", detail: "点击重新配置" },
+      error: { icon: "!", title: "上传失败", detail: "点击重新上传" },
+      idle: { icon: "↑", title: "上传商品", detail: "采集并保存到后台" }
     };
     const current = states[state] || states.idle;
 
     button.disabled = state === "loading" || state === "checking";
-    button.dataset.mode = current.mode;
     button.className = `opa-button opa-upload-button opa-state-${state}`;
     button.innerHTML = `
       <span class="opa-button-icon">${current.icon}</span>
@@ -1498,18 +1588,30 @@
     `;
   }
 
-  async function getPluginAuthStatus() {
+  async function getUploadConfig() {
     try {
-      return await chrome.runtime.sendMessage({ type: "PLUGIN_AUTH_STATUS" });
+      return await chrome.runtime.sendMessage({ type: "GET_UPLOAD_CONFIG" });
     } catch (_error) {
       return null;
     }
   }
 
-  async function refreshPluginAuthState(button) {
-    const response = await getPluginAuthStatus();
-    setUploadButtonState(button, response?.hasToken ? "idle" : "unbound");
-    return Boolean(response?.hasToken);
+  async function refreshUploadConfigState(button) {
+    const response = await getUploadConfig();
+    setUploadButtonState(button, response?.configured ? "idle" : "unconfigured");
+    return Boolean(response?.configured);
+  }
+
+  async function configureUploadCode(button) {
+    const uploadCode = window.prompt("请输入后台生成的一次性 Upload Code");
+    if (uploadCode === null) return false;
+    const response = await chrome.runtime.sendMessage({ type: "SAVE_UPLOAD_CODE", uploadCode });
+    if (!response?.ok) {
+      setUploadButtonState(button, "unconfigured");
+      return false;
+    }
+    setUploadButtonState(button, "idle");
+    return true;
   }
 
   async function sendMessageWithTimeout(message, timeoutMs = 45000) {
@@ -1631,8 +1733,8 @@
         #${ROOT_ID} .opa-button-copy { display: grid; gap: 2px; min-width: 0; }
         #${ROOT_ID} .opa-button-copy b { font-size: 14px; line-height: 1.25; }
         #${ROOT_ID} .opa-button-copy small { overflow: hidden; color: rgba(255,255,255,.78); font-size: 10px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
-        #${ROOT_ID} .opa-state-unbound { background: #ff6600; box-shadow: 0 12px 30px rgba(255,102,0,.28),0 2px 8px rgba(0,0,0,.14); }
-        #${ROOT_ID} .opa-state-token-invalid, #${ROOT_ID} .opa-state-error { background: linear-gradient(135deg,#dc2626,#b42318); box-shadow: 0 12px 30px rgba(180,35,24,.25),0 2px 8px rgba(0,0,0,.14); }
+        #${ROOT_ID} .opa-state-unconfigured { background: #ff6600; box-shadow: 0 12px 30px rgba(255,102,0,.28),0 2px 8px rgba(0,0,0,.14); }
+        #${ROOT_ID} .opa-state-invalid, #${ROOT_ID} .opa-state-error { background: linear-gradient(135deg,#dc2626,#b42318); box-shadow: 0 12px 30px rgba(180,35,24,.25),0 2px 8px rgba(0,0,0,.14); }
         #${ROOT_ID} .opa-state-success { background: linear-gradient(135deg,#16a34a,#15803d); }
         #${ROOT_ID} .opa-button:disabled, #${ROOT_ID} .opa-state-loading, #${ROOT_ID} .opa-state-checking { background: linear-gradient(135deg,#64748b,#475569); cursor: wait; box-shadow: 0 6px 18px rgba(71,85,105,.2); }
         #${ROOT_ID} .opa-state-loading .opa-button-icon { animation: opa-spin 1s linear infinite; }
@@ -1662,16 +1764,9 @@
     const uploadButton = root.querySelector(".opa-upload-button");
 
     uploadButton.addEventListener("click", async () => {
-      if (uploadButton.dataset.mode === "bind") {
-        window.open("http://154.219.102.26:3010/", "_blank", "noopener");
-        return;
-      }
-
-      const hasToken = await refreshPluginAuthState(uploadButton);
-      if (!hasToken) {
-        window.open("http://154.219.102.26:3010/", "_blank", "noopener");
-        return;
-      }
+      let configured = await refreshUploadConfigState(uploadButton);
+      if (!configured) configured = await configureUploadCode(uploadButton);
+      if (!configured) return;
 
       hideUploadPanel();
       setUploadButtonState(uploadButton, "loading");
@@ -1682,7 +1777,11 @@
         const url = new URL(location.href);
         const platform = detectPlatform(url);
         if (!isSupportedProductDetailPage(url)) throw new Error("请进入 1688、Alibaba、淘宝或天猫商品详情页后上传");
-        payload = platform === "icbu" ? await buildAlibabaReplicaCollect() : platform === "taobao" || platform === "tmall" ? await buildTaobaoReplicaCollect(platform) : await build1688ReplicaCollect();
+        if (!pendingSnapshot) {
+          const collected = platform === "icbu" ? await buildAlibabaReplicaCollect() : platform === "taobao" || platform === "tmall" ? await buildTaobaoReplicaCollect(platform) : await build1688ReplicaCollect();
+          pendingSnapshot = normalizeToProductSnapshot(platform, collected);
+        }
+        payload = pendingSnapshot;
         const response = await sendMessageWithTimeout({ type: "PAGE_ANALYZE", payload });
 
         if (response?.status === "error" || response?.ok === false) {
@@ -1692,22 +1791,21 @@
           throw error;
         }
 
+        pendingSnapshot = undefined;
         hideUploadPanel();
         setUploadButtonState(uploadButton, "success");
       } catch (error) {
         hideUploadPanel();
-        setUploadButtonState(uploadButton, error.code === "PLUGIN_TOKEN_INVALID" ? "token-invalid" : "error");
+        setUploadButtonState(uploadButton, error.code === "UPLOAD_CODE_INVALID" ? "invalid" : "error");
       }
     });
 
     makeRootDraggable(root, uploadButton);
 
     document.documentElement.append(root);
-    refreshPluginAuthState(uploadButton);
+    refreshUploadConfigState(uploadButton);
 
-    const statusTimer = setInterval(() => refreshPluginAuthState(uploadButton), 15000);
-    window.addEventListener("focus", () => refreshPluginAuthState(uploadButton));
-    window.addEventListener("pagehide", () => clearInterval(statusTimer), { once: true });
+    window.addEventListener("focus", () => refreshUploadConfigState(uploadButton));
   }
 
   mountUi();

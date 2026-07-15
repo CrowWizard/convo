@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, or } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AppDatabase } from "../../db/drizzle.js";
 import {
@@ -19,13 +19,11 @@ import { createProductSourceAdapterRegistry } from "../../products/import/adapte
 import { applyPreviewItems, buildPreviewItems } from "../../products/import/diff-apply.js";
 import { normalizeProductInput, productInputSchema, productUpdateInputSchema } from "../../products/import/product-input.js";
 import type { ProductImportJobQueue } from "../../products/import/product-import-queue.js";
-import {
-  buildTaobaoProductFromSnapshot,
-  extractTaobaoItemId,
-  isTaobaoItemUrl,
-  normalizeTaobaoUrl,
-  type TaobaoPageSnapshot
-} from "../../products/import/taobao-adapter.js";
+import { PRODUCT_SNAPSHOT_SCHEMA_VERSION, productSnapshotSchema, type ProductSnapshot } from
+  "../../products/import/product-snapshot.js";
+import { adaptProductSnapshot, type SnapshotAdapterDiagnostic } from "../../products/import/snapshot-adapter.js";
+import { extractTaobaoItemId, normalizeTaobaoUrl, type TaobaoPageSnapshot } from
+  "../../products/import/taobao-adapter.js";
 
 const SESSION_COOKIE = "convo_admin_session";
 const SNAPSHOT_SESSION_DEFAULT_TTL_MINUTES = 5;
@@ -149,7 +147,7 @@ const productManualTemplateSchema = z.object({
 
 const snapshotUploadSchema = z.object({
   uploadToken: z.string().min(24),
-  snapshot: taobaoSnapshotSchema
+  snapshot: z.unknown()
 }).strict();
 
 const snapshotSessionCreateSchema = z.object({
@@ -719,16 +717,32 @@ async function getSnapshotSessionById(db: AppDatabase, id: string) {
   return requireRow(rows[0], "snapshot_session_not_found", "快照导入会话不存在");
 }
 
-async function uploadSnapshotSession(
-  db: AppDatabase,
-  sessionId: string,
-  uploadToken: string,
-  snapshotInput: z.infer<typeof taobaoSnapshotSchema>
-) {
+async function uploadSnapshotSession(db: AppDatabase, sessionId: string, uploadToken: string, input: unknown) {
   const sessionRows = await db.select().from(productImportSnapshotSessions)
     .where(eq(productImportSnapshotSessions.id, sessionId)).limit(1);
   const session = requireRow(sessionRows[0], "snapshot_session_not_found", "快照导入会话不存在");
+  await validateSnapshotSession(db, session, uploadToken);
 
+  try {
+    const snapshot = parseProductSnapshot(input);
+    assertSnapshotSource(snapshot);
+    const existing = await findSnapshotUpload(db, session.tenantId, snapshot.snapshotId);
+    if (existing !== undefined) return getJobById(db, existing.jobId);
+
+    return await processSnapshotUpload(db, session, snapshot);
+  } catch (error) {
+    const normalized = normalizeSnapshotError(error);
+    await db.update(productImportSnapshotSessions).set({ lastError: normalized.message, updatedAt: new Date() })
+      .where(eq(productImportSnapshotSessions.id, session.id));
+    throw normalized;
+  }
+}
+
+async function validateSnapshotSession(
+  db: AppDatabase,
+  session: typeof productImportSnapshotSessions.$inferSelect,
+  uploadToken: string
+): Promise<void> {
   if (session.status === "expired") throw new HttpError(410, "snapshot_session_expired", "快照导入会话已失效");
   if (session.status === "failed") throw new HttpError(409, "snapshot_session_failed", "快照导入会话已失败，请重新创建");
   if (session.expiresAt.getTime() <= Date.now()) {
@@ -739,124 +753,238 @@ async function uploadSnapshotSession(
   if (session.tokenHash !== hashToken(uploadToken)) {
     throw new HttpError(401, "invalid_snapshot_token", "快照上传 token 无效");
   }
+}
 
-  try {
-    const snapshot = normalizeSnapshotInput(snapshotInput);
-    const itemId = extractTaobaoItemId(snapshot.url);
-    if (itemId === null || !isTaobaoItemUrl(snapshot.url)) {
-      throw new HttpError(400, "invalid_snapshot_url", "仅支持淘宝或天猫单品详情页快照");
-    }
+function parseProductSnapshot(input: unknown): ProductSnapshot {
+  const record = toRecord(input);
+  if ("schemaVersion" in record && record.schemaVersion !== PRODUCT_SNAPSHOT_SCHEMA_VERSION) {
+    throw new HttpError(400, "snapshot_version_unsupported", "不支持的快照版本");
+  }
+  const candidate = "schemaVersion" in record ? input : convertLegacySnapshot(input);
+  const parsed = productSnapshotSchema.safeParse(candidate);
+  if (!parsed.success) {
+    throw new HttpError(400, "snapshot_schema_invalid", "快照不符合 ProductSnapshot v1 契约", parsed.error.format());
+  }
+  return parsed.data;
+}
 
-    const jobRows = await db.insert(productImportJobs).values({
-      tenantId: session.tenantId,
-      sourceId: null,
-      kind: "taobao",
-      status: "running",
-      input: {
-        kind: "taobao",
-        mode: "browser_snapshot",
-        url: snapshot.url,
-        capturedAt: snapshotInput.capturedAt ?? null,
-        title: snapshot.title
-      },
-      summary: {},
-      createdBy: session.createdBy,
-      startedAt: new Date()
-    }).returning();
-    const job = requireRow(jobRows[0], "job_create_failed", "导入任务创建失败");
-    const built = buildTaobaoProductFromSnapshot(snapshot, itemId, job.id, session.tenantId);
-    const previewItems = await buildPreviewItems(db, session.tenantId, [{
-      productId: built.product.id,
-      action: "create",
-      confidence: built.confidence,
-      product: built.product,
-      existingProduct: null,
-      diff: {},
-      warnings: built.warnings,
-      sourceUrl: snapshot.url
-    }]);
+function convertLegacySnapshot(input: unknown): unknown {
+  const parsed = taobaoSnapshotSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new HttpError(400, "snapshot_schema_invalid", "旧版快照不符合兼容契约", parsed.error.format());
+  }
+  const legacy = normalizeLegacySnapshot(parsed.data);
+  const itemId = extractTaobaoItemId(legacy.url) ?? legacy.itemId;
+  const platform = legacy.siteType === "tmall" || new URL(legacy.url).hostname.endsWith("tmall.com") ? "tmall" : "taobao";
+  return {
+    schemaVersion: PRODUCT_SNAPSHOT_SCHEMA_VERSION,
+    snapshotId: randomUUID(),
+    source: { platform, url: legacy.url, itemId },
+    capturedAt: parsed.data.capturedAt && !Number.isNaN(Date.parse(parsed.data.capturedAt))
+      ? new Date(parsed.data.capturedAt).toISOString() : new Date().toISOString(),
+    title: legacy.title || `淘宝商品 ${itemId}`,
+    pricing: { current: legacy.priceText || null, currency: "CNY" },
+    media: { images: [...new Set([...legacy.mainImages, ...legacy.descImages, ...legacy.images])], videos: [] },
+    attributes: { detailAttributes: legacy.detailAttributes, facts: legacy.facts },
+    variants: legacy.skuDetails.map((sku) => ({
+      id: sku.skuId,
+      title: sku.options.map((option) => option.value).join(" / "),
+      price: sku.promotionPrice ?? sku.price ?? null,
+      stock: sku.quantity ?? null,
+      available: sku.available,
+      attributes: Object.fromEntries(sku.options.map((option) => [option.name, option.value]))
+    })),
+    seller: { id: legacy.seller?.sellerId, name: legacy.seller?.sellerNick, shopName: legacy.seller?.shopName },
+    description: { text: legacy.metaDescription || legacy.subtitle || legacy.visibleText },
+    evidence: legacy.facts.map((fact) => ({ field: fact.key, source: fact.source ?? "legacy", value: fact.value })),
+    diagnostics: { warnings: ["legacy_payload_converted"], errors: [], details: { compatibility: "taobao-v0" } }
+  };
+}
 
-    if (previewItems.length > 0) {
-      await db.insert(productImportPreviewItems).values(previewItems.map((item) => ({
-        jobId: job.id,
-        tenantId: session.tenantId,
-        productId: item.productId,
-        action: item.action,
-        confidence: item.confidence,
-        product: item.product,
-        existingProduct: item.existingProduct ?? null,
-        diff: item.diff,
-        warnings: item.warnings,
-        sourceUrl: item.sourceUrl ?? null
-      })));
-    }
+function normalizeLegacySnapshot(input: z.infer<typeof taobaoSnapshotSchema>): TaobaoPageSnapshot {
+  const sourceUrl = input.sourceUrl ?? input.url;
+  if (sourceUrl === undefined) throw new HttpError(400, "snapshot_source_invalid", "快照缺少商品 URL");
+  const url = normalizeTaobaoUrl(sourceUrl);
+  if (url === null) throw new HttpError(400, "snapshot_source_invalid", "旧版快照商品 URL 无效");
+  return { ...input, url };
+}
 
-    await db.insert(productImportSnapshotUploads).values({
-      sessionId: session.id,
-      jobId: job.id,
-      sourceUrl: snapshot.url,
-      title: snapshot.title
-    });
-
-    const finishedAt = new Date();
-    const updatedJobRows = await db.update(productImportJobs).set({
-      status: "succeeded",
-      summary: summarizePreview(previewItems, 1),
-      finishedAt,
-      updatedAt: finishedAt
-    }).where(eq(productImportJobs.id, job.id)).returning();
-    await db.update(productImportSnapshotSessions).set({
-      status: "uploaded",
-      jobId: job.id,
-      usedAt: finishedAt,
-      metadata: { sourceUrl: snapshot.url, title: snapshot.title, capturedAt: snapshotInput.capturedAt ?? null },
-      updatedAt: finishedAt
-    }).where(eq(productImportSnapshotSessions.id, session.id));
-    return requireRow(updatedJobRows[0], "job_not_found", "导入任务不存在");
-  } catch (error) {
-    if (error instanceof HttpError) {
-      await db.update(productImportSnapshotSessions).set({
-        lastError: error.message,
-        updatedAt: new Date()
-      }).where(eq(productImportSnapshotSessions.id, session.id));
-      throw error;
-    }
-    const message = error instanceof Error ? error.message : "快照解析失败";
-    await db.update(productImportSnapshotSessions).set({
-      lastError: message,
-      updatedAt: new Date()
-    }).where(eq(productImportSnapshotSessions.id, session.id));
-    throw new HttpError(400, "snapshot_parse_failed", message);
+function assertSnapshotSource(snapshot: ProductSnapshot): void {
+  const hostname = new URL(snapshot.source.url).hostname.toLowerCase();
+  const allowed: Record<ProductSnapshot["source"]["platform"], string[]> = {
+    "1688": ["1688.com"],
+    taobao: ["taobao.com"],
+    tmall: ["tmall.com"],
+    icbu: ["alibaba.com"]
+  };
+  if (!allowed[snapshot.source.platform].some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))) {
+    throw new HttpError(400, "snapshot_source_invalid", "快照 URL 与来源平台不匹配");
   }
 }
 
-function normalizeSnapshotInput(input: z.infer<typeof taobaoSnapshotSchema>): TaobaoPageSnapshot {
-  const sourceUrl = input.sourceUrl ?? input.url;
-  if (sourceUrl === undefined) throw new HttpError(400, "snapshot_url_required", "快照缺少商品 URL");
-  const normalizedUrl = normalizeTaobaoUrl(sourceUrl);
-  if (normalizedUrl === null) throw new HttpError(400, "invalid_snapshot_url", "快照商品 URL 无效");
-  return {
-    url: normalizedUrl,
-    siteType: input.siteType,
-    itemId: input.itemId,
-    title: input.title,
-    subtitle: input.subtitle,
-    metaDescription: input.metaDescription,
-    priceText: input.priceText,
-    stockText: input.stockText,
-    skuOptions: input.skuOptions,
-    seller: input.seller,
-    media: input.media,
-    skuDimensions: input.skuDimensions,
-    skuDetails: input.skuDetails,
-    facts: input.facts,
-    rawStructuredHints: input.rawStructuredHints,
-    detailAttributes: input.detailAttributes,
-    mainImages: input.mainImages,
-    descImages: input.descImages,
-    images: input.images,
-    visibleText: input.visibleText
-  };
+async function findSnapshotUpload(db: AppDatabase, tenantId: string, snapshotId: string) {
+  const rows = await db.select().from(productImportSnapshotUploads).where(and(
+    eq(productImportSnapshotUploads.tenantId, tenantId),
+    eq(productImportSnapshotUploads.snapshotId, snapshotId)
+  )).limit(1);
+  return rows[0];
+}
+
+async function processSnapshotUpload(
+  db: AppDatabase,
+  session: typeof productImportSnapshotSessions.$inferSelect,
+  snapshot: ProductSnapshot
+) {
+  const jobRows = await db.insert(productImportJobs).values({
+    tenantId: session.tenantId,
+    sourceId: null,
+    kind: snapshot.source.platform,
+    status: "running",
+    input: { mode: "product_snapshot", schemaVersion: snapshot.schemaVersion, snapshotId: snapshot.snapshotId },
+    summary: {},
+    createdBy: session.createdBy,
+    startedAt: new Date()
+  }).returning();
+  const job = requireRow(jobRows[0], "job_create_failed", "导入任务创建失败");
+  let upload: typeof productImportSnapshotUploads.$inferSelect;
+  try {
+    const uploadRows = await db.insert(productImportSnapshotUploads).values({
+      sessionId: session.id,
+      jobId: job.id,
+      tenantId: session.tenantId,
+      schemaVersion: snapshot.schemaVersion,
+      snapshotId: snapshot.snapshotId,
+      sourcePlatform: snapshot.source.platform,
+      sourceItemId: snapshot.source.itemId,
+      capturedAt: new Date(snapshot.capturedAt),
+      snapshot,
+      diagnostics: { collector: snapshot.diagnostics },
+      sourceUrl: snapshot.source.url,
+      title: snapshot.title
+    }).returning();
+    upload = requireRow(uploadRows[0], "snapshot_upload_create_failed", "快照保存失败");
+  } catch (error) {
+    if (!isPostgresUniqueViolation(error)) throw error;
+    await db.delete(productImportJobs).where(eq(productImportJobs.id, job.id));
+    const existing = await findSnapshotUpload(db, session.tenantId, snapshot.snapshotId);
+    if (existing === undefined) throw error;
+    return getJobById(db, existing.jobId);
+  }
+
+  const adapted = adaptProductSnapshot(snapshot, session.tenantId, job.id);
+  if (!adapted.ok) return failSnapshotJob(db, session, job, upload, adapted.diagnostics);
+
+  try {
+    await db.update(productImportSnapshotUploads).set({
+      normalized: adapted.product,
+      diagnostics: { collector: snapshot.diagnostics, adapter: adapted.diagnostics, warnings: adapted.warnings }
+    }).where(eq(productImportSnapshotUploads.id, upload.id));
+    const previewItems = await buildPreviewItems(db, session.tenantId, [{
+      productId: adapted.product.id,
+      action: "create",
+      confidence: adapted.confidence,
+      product: adapted.product,
+      existingProduct: null,
+      diff: {},
+      warnings: adapted.warnings,
+      sourceUrl: snapshot.source.url
+    }]);
+    await saveSnapshotPreview(db, job.id, session.tenantId, upload.id, previewItems);
+    return finishSnapshotJob(db, session, job.id, snapshot, previewItems);
+  } catch (error) {
+    const diagnostics = [{ code: "snapshot_adapter_failed", message: errorMessage(error) }];
+    return failSnapshotJob(db, session, job, upload, diagnostics);
+  }
+}
+
+async function saveSnapshotPreview(
+  db: AppDatabase,
+  jobId: string,
+  tenantId: string,
+  uploadId: string,
+  items: Awaited<ReturnType<typeof buildPreviewItems>>
+): Promise<void> {
+  if (items.length === 0) return;
+  await db.insert(productImportPreviewItems).values(items.map((item) => ({
+    jobId,
+    tenantId,
+    productId: item.productId,
+    action: item.action,
+    confidence: item.confidence,
+    product: item.product,
+    existingProduct: item.existingProduct ?? null,
+    diff: item.diff,
+    warnings: item.warnings,
+    sourceUrl: item.sourceUrl ?? null,
+    snapshotUploadId: uploadId
+  })));
+}
+
+async function finishSnapshotJob(
+  db: AppDatabase,
+  session: typeof productImportSnapshotSessions.$inferSelect,
+  jobId: string,
+  snapshot: ProductSnapshot,
+  items: Awaited<ReturnType<typeof buildPreviewItems>>
+) {
+  const finishedAt = new Date();
+  const rows = await db.update(productImportJobs).set({
+    status: "succeeded",
+    summary: summarizePreview(items, 1),
+    finishedAt,
+    updatedAt: finishedAt
+  }).where(eq(productImportJobs.id, jobId)).returning();
+  await db.update(productImportSnapshotSessions).set({
+    status: "uploaded",
+    jobId,
+    usedAt: finishedAt,
+    lastError: null,
+    metadata: { sourceUrl: snapshot.source.url, title: snapshot.title, capturedAt: snapshot.capturedAt },
+    updatedAt: finishedAt
+  }).where(eq(productImportSnapshotSessions.id, session.id));
+  return requireRow(rows[0], "job_not_found", "导入任务不存在");
+}
+
+async function failSnapshotJob(
+  db: AppDatabase,
+  session: typeof productImportSnapshotSessions.$inferSelect,
+  job: typeof productImportJobs.$inferSelect,
+  upload: typeof productImportSnapshotUploads.$inferSelect,
+  diagnostics: SnapshotAdapterDiagnostic[]
+): Promise<never> {
+  const message = diagnostics.map((item) => item.message).join("；") || "快照适配失败";
+  const finishedAt = new Date();
+  await db.update(productImportSnapshotUploads).set({
+    diagnostics: { collector: toRecord(upload.diagnostics).collector, adapter: diagnostics }
+  }).where(eq(productImportSnapshotUploads.id, upload.id));
+  await db.update(productImportJobs).set({
+    status: "failed", errorCode: "snapshot_adapter_failed", errorMessage: message, finishedAt, updatedAt: finishedAt
+  }).where(eq(productImportJobs.id, job.id));
+  await db.update(productImportSnapshotSessions).set({ lastError: message, updatedAt: finishedAt })
+    .where(eq(productImportSnapshotSessions.id, session.id));
+  throw new HttpError(422, "snapshot_adapter_failed", message, diagnostics);
+}
+
+function normalizeSnapshotError(error: unknown): HttpError {
+  if (error instanceof HttpError) return error;
+  return new HttpError(500, "snapshot_adapter_failed", errorMessage(error));
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "快照处理失败";
+}
+
+export function isPostgresUniqueViolation(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+
+  while (current !== null && current !== undefined && !seen.has(current)) {
+    seen.add(current);
+    const record = toRecord(current);
+    if (record.code === "23505") return true;
+    current = record.cause;
+  }
+  return false;
 }
 
 function summarizePreview(
@@ -1043,6 +1171,7 @@ function mapPreviewItem(row: typeof productImportPreviewItems.$inferSelect) {
     diff: row.diff,
     warnings: row.warnings,
     sourceUrl: row.sourceUrl,
+    snapshotUploadId: row.snapshotUploadId,
     createdAt: row.createdAt.toISOString()
   };
 }

@@ -1,6 +1,5 @@
 const DEFAULT_API_BASE_URL = "http://154.219.102.26:3010";
 const REQUEST_TIMEOUT_MS = 45000;
-const SERVICE_WORKER_STARTED_AT = new Date().toISOString();
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -16,126 +15,94 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_M
   }
 }
 
-async function getApiBaseUrl() {
-  const stored = await chrome.storage.local.get({ apiBaseUrl: DEFAULT_API_BASE_URL });
-  return String(stored.apiBaseUrl || DEFAULT_API_BASE_URL).replace(/\/$/, "");
-}
-
-async function getPluginToken() {
-  const stored = await chrome.storage.local.get({ pluginToken: "" });
-  return stored.pluginToken || "";
-}
-
-async function getPluginAuthStatus() {
-  const stored = await chrome.storage.local.get({
-    pluginToken: "",
-    pluginUser: null,
-    pluginTokenExpiresAt: null,
-    pluginBoundAt: null
-  });
-
+function parseUploadCode(value) {
+  const text = String(value || "").trim();
+  const separator = text.indexOf(".");
+  if (separator <= 0) return { sessionId: "", uploadToken: "" };
   return {
-    ok: true,
-    hasToken: Boolean(stored.pluginToken),
-    user: stored.pluginUser,
-    expiresAt: stored.pluginTokenExpiresAt,
-    boundAt: stored.pluginBoundAt,
-    serviceWorker: {
-      responsive: true,
-      startedAt: SERVICE_WORKER_STARTED_AT,
-      respondedAt: new Date().toISOString()
-    }
+    sessionId: text.slice(0, separator),
+    uploadToken: text.slice(separator + 1)
   };
 }
 
-async function exchangePluginToken(code) {
-  const apiBaseUrl = await getApiBaseUrl();
-  const response = await fetch(`${apiBaseUrl}/api/plugin/auth/exchange`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({
-      code,
-      extensionId: chrome.runtime.id,
-      deviceName: navigator.userAgent
-    })
-  });
-
-  if (!response.ok) {
-    throw new Error(`PLUGIN_AUTH_EXCHANGE_FAILED: HTTP ${response.status}`);
+function normalizeOrigin(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return url.origin;
+  } catch {
+    return "";
   }
+}
 
-  const data = await response.json();
-  if (!data?.token) throw new Error("PLUGIN_AUTH_EXCHANGE_FAILED: missing token");
-
-  await chrome.storage.local.set({
-    pluginToken: data.token,
-    pluginUser: data.user || null,
-    pluginTokenExpiresAt: data.expiresAt || null,
-    pluginBoundAt: new Date().toISOString()
+async function getUploadConfig() {
+  const stored = await chrome.storage.local.get({
+    apiBaseUrl: DEFAULT_API_BASE_URL,
+    uploadCode: ""
   });
-
-  console.debug("[plugin auth] plugin token exchanged", {
-    user: data.user || null,
-    expiresAt: data.expiresAt || null
-  });
-
   return {
-    ok: true,
-    user: data.user || null,
-    expiresAt: data.expiresAt || null
+    apiBaseUrl: normalizeOrigin(stored.apiBaseUrl || DEFAULT_API_BASE_URL),
+    uploadCode: String(stored.uploadCode || "").trim()
+  };
+}
+
+async function saveUploadCode(value) {
+  const uploadCode = String(value || "").trim();
+  const { sessionId, uploadToken } = parseUploadCode(uploadCode);
+  if (!sessionId || !uploadToken) throw new Error("请填写后台生成的一次性 Upload Code");
+  await chrome.storage.local.set({ uploadCode });
+  return { ok: true };
+}
+
+function createErrorResponse(payload, code, message) {
+  return {
+    requestId: payload?.requestId || payload?.snapshotId || crypto.randomUUID(),
+    status: "error",
+    platform: payload?.source?.platform || payload?.page?.platform || payload?.ptName || "unknown",
+    pageType: payload?.page?.pageType || "product_detail",
+    errors: [{ code, message }]
   };
 }
 
 async function analyzePage(payload) {
-  const apiBaseUrl = await getApiBaseUrl();
-  const pluginToken = await getPluginToken();
+  const config = await getUploadConfig();
+  const { sessionId, uploadToken } = parseUploadCode(config.uploadCode);
 
-  if (!pluginToken) {
-    return {
-      requestId: payload.requestId || crypto.randomUUID(),
-      status: "error",
-      platform: payload.page?.platform || payload.ptName || "unknown",
-      pageType: payload.page?.pageType || "unknown",
-      errors: [{ code: "PLUGIN_NOT_BOUND", message: "请先打开后台登录并绑定插件" }]
-    };
+  if (!config.apiBaseUrl || !sessionId || !uploadToken) {
+    return createErrorResponse(payload, "UPLOAD_CODE_REQUIRED", "请配置后台生成的一次性 Upload Code");
   }
 
-  const response = await fetchWithTimeout(`${apiBaseUrl}/api/plugin/page-analysis/analyze`, {
+  const uploadUrl = `${config.apiBaseUrl}/api/admin/product-import/snapshot-sessions/` +
+    `${encodeURIComponent(sessionId)}/upload`;
+  const response = await fetchWithTimeout(uploadUrl, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "authorization": `Bearer ${pluginToken}`
-    },
-    body: JSON.stringify(payload)
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ uploadToken, snapshot: payload })
   });
+  const text = await response.text();
+  const responsePayload = text ? parseJson(text) : null;
 
   if (!response.ok) {
-    const tokenInvalid = response.status === 401 || response.status === 403;
-
-    if (tokenInvalid) {
-      await chrome.storage.local.remove([
-        "pluginToken",
-        "pluginUser",
-        "pluginTokenExpiresAt",
-        "pluginBoundAt"
-      ]);
-    }
-
-    return {
-      requestId: payload.requestId || crypto.randomUUID(),
-      status: "error",
-      platform: payload.page?.platform || payload.ptName || "unknown",
-      pageType: payload.page?.pageType || "unknown",
-      errors: [{
-        code: tokenInvalid ? "PLUGIN_TOKEN_INVALID" : "SERVER_ERROR",
-        message: tokenInvalid ? "Token 失效" : `HTTP ${response.status}`
-      }]
-    };
+    const uploadCodeInvalid = response.status === 401 || response.status === 403 || response.status === 410;
+    if (uploadCodeInvalid) await chrome.storage.local.remove("uploadCode");
+    const serverMessage = responsePayload && typeof responsePayload.message === "string"
+      ? responsePayload.message
+      : `上传失败 (${response.status})`;
+    return createErrorResponse(
+      payload,
+      uploadCodeInvalid ? "UPLOAD_CODE_INVALID" : "SERVER_ERROR",
+      uploadCodeInvalid ? "Upload Code 已失效，请重新配置" : serverMessage
+    );
   }
 
-  return response.json();
+  return responsePayload;
+}
+
+function parseJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 }
 
 async function fetchText(url) {
@@ -160,23 +127,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     fetchText(message.url)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error.message }));
-
     return true;
   }
 
-  if (message.type === "PLUGIN_AUTH_EXCHANGE") {
-    exchangePluginToken(message.code)
-      .then(sendResponse)
+  if (message.type === "GET_UPLOAD_CONFIG") {
+    getUploadConfig()
+      .then((config) => {
+        const parsed = parseUploadCode(config.uploadCode);
+        sendResponse({ ok: true, configured: Boolean(config.apiBaseUrl && parsed.sessionId && parsed.uploadToken) });
+      })
       .catch((error) => sendResponse({ ok: false, error: error.message }));
-
     return true;
   }
 
-  if (message.type === "PLUGIN_AUTH_STATUS") {
-    getPluginAuthStatus()
+  if (message.type === "SAVE_UPLOAD_CODE") {
+    saveUploadCode(message.uploadCode)
       .then(sendResponse)
       .catch((error) => sendResponse({ ok: false, error: error.message }));
-
     return true;
   }
 
@@ -184,16 +151,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   analyzePage(message.payload)
     .then(sendResponse)
-    .catch((error) => {
-      const payload = message.payload;
-      sendResponse({
-        requestId: payload?.requestId || "unknown",
-        status: "error",
-        platform: payload?.page?.platform || "unknown",
-        pageType: payload?.page?.pageType || "unknown",
-        errors: [{ code: "REQUEST_FAILED", message: error.message }]
-      });
-    });
-
+    .catch((error) => sendResponse(createErrorResponse(message.payload, "REQUEST_FAILED", error.message)));
   return true;
 });

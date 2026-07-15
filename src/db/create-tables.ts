@@ -209,6 +209,7 @@ async function createTables() {
         diff JSONB NOT NULL DEFAULT '{}',
         warnings JSONB NOT NULL DEFAULT '[]',
         source_url TEXT,
+        snapshot_upload_id UUID,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
@@ -232,10 +233,51 @@ async function createTables() {
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         session_id UUID NOT NULL REFERENCES product_import_snapshot_sessions(id) ON DELETE CASCADE,
         job_id UUID NOT NULL REFERENCES product_import_jobs(id) ON DELETE CASCADE,
+        tenant_id TEXT REFERENCES tenants(id),
+        schema_version TEXT,
+        snapshot_id TEXT,
+        source_platform TEXT,
+        source_item_id TEXT,
+        captured_at TIMESTAMPTZ,
+        snapshot JSONB,
+        normalized JSONB,
+        diagnostics JSONB NOT NULL DEFAULT '{}',
         source_url TEXT NOT NULL,
         title TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS tenant_id TEXT;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS schema_version TEXT;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS snapshot_id TEXT;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS source_platform TEXT;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS source_item_id TEXT;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS captured_at TIMESTAMPTZ;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS snapshot JSONB;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS normalized JSONB;
+      ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS diagnostics JSONB NOT NULL DEFAULT '{}';
+      ALTER TABLE product_import_preview_items ADD COLUMN IF NOT EXISTS snapshot_upload_id UUID;
+
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'fk_snapshot_uploads_tenant'
+            AND conrelid = 'product_import_snapshot_uploads'::regclass
+        ) THEN
+          ALTER TABLE product_import_snapshot_uploads
+            ADD CONSTRAINT fk_snapshot_uploads_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id);
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'fk_preview_snapshot_upload'
+            AND conrelid = 'product_import_preview_items'::regclass
+        ) THEN
+          ALTER TABLE product_import_preview_items
+            ADD CONSTRAINT fk_preview_snapshot_upload FOREIGN KEY (snapshot_upload_id)
+            REFERENCES product_import_snapshot_uploads(id) ON DELETE SET NULL;
+        END IF;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS product_manual_templates (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -285,6 +327,8 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_product_import_jobs_source ON product_import_jobs(source_id);
       CREATE INDEX IF NOT EXISTS idx_product_import_preview_job_action ON product_import_preview_items(job_id, action);
       CREATE INDEX IF NOT EXISTS idx_product_import_preview_tenant_product ON product_import_preview_items(tenant_id, product_id);
+      CREATE INDEX IF NOT EXISTS idx_product_import_preview_snapshot_upload
+        ON product_import_preview_items(snapshot_upload_id);
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_tenant_created
         ON product_import_snapshot_sessions(tenant_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_token ON product_import_snapshot_sessions(token_hash);
@@ -296,6 +340,13 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_product_manual_templates_owner_created
         ON product_manual_templates(owner_account_id, status, created_at);
       CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_job ON product_import_snapshot_uploads(job_id);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_tenant_created
+        ON product_import_snapshot_uploads(tenant_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_import_snapshot_uploads_source_item
+        ON product_import_snapshot_uploads(source_platform, source_item_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_product_import_snapshot_uploads_tenant_snapshot
+        ON product_import_snapshot_uploads(tenant_id, snapshot_id)
+        WHERE snapshot_id IS NOT NULL;
 
       INSERT INTO product_import_snapshot_uploads (session_id, job_id, source_url, title, created_at)
       SELECT
