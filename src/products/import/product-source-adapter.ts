@@ -2,7 +2,7 @@ import type { AppEnv } from "../../config/env.js";
 import type { AppDatabase } from "../../db/drizzle.js";
 import type { ProductInput } from "./product-input.js";
 
-export type ProductSourceKind = "taobao" | "jd" | "pdd" | "custom_text" | "1688";
+export type ProductSourceKind = "taobao" | "jd" | "pdd" | "custom_text" | "1688" | "store_api";
 export type ProductImportJobStatus = "pending" | "running" | "succeeded" | "failed" | "canceled";
 export type ProductImportPreviewAction = "create" | "update" | "skip_locked" | "invalid";
 export type ProductImportConfidence = "high" | "medium" | "low";

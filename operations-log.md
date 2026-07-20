@@ -2,6 +2,28 @@
 
 | 时间 | 操作 | 结果 |
 | --- | --- | --- |
+| 2026-07-20 20:37 CST | 修复商品对比重复追问 | 新增 `compareProducts` 全局内置 Tool，优先复用最近展示的两款商品，直接返回参数、价格和库存；tenant-2 新增并发布 `product_compare` Flow；`listActiveProducts` 结果写入 `matched_products`。构建、Admin 类型检查、244 个测试和差异检查通过。 |
+| 2026-07-20 20:32 CST | 修复 listActiveProducts 商品回复渲染 | Tool 成功返回商品但原 Flow 只显示静态 prompt；已在 Tool Loop 中为 `listActiveProducts` 生成商品名称、规格/简介和兴趣追问，并保留现有 Tool 回复链路。tenant-2 published greeting/query_product 已配置 `limit=2`。构建、Admin 类型检查、244 个测试和差异检查通过。 |
+| 2026-07-20 20:24 CST | 精简全局商品目录 Tool | `listActiveProducts` 现在最多返回 2 个商品，按 `featured`、`recommendationRank`、名称排序，并返回 `totalCount`、`shownCount`、`hasMore`；后台 Tools 列表新增只读全局内置 `listActiveProducts` 和 `searchProducts`。构建、Admin 类型检查、Tool 测试和差异检查通过。 |
+| 2026-07-20 20:12 CST | 补充商品目录列表工具 | 新增 `listActiveProducts`，按当前租户列出 active 商品并写入商品证据；tenant-2 的 `greeting`、`query_product` 草稿已改为调用该工具。后端构建、Admin 类型检查、相关测试和差异检查通过。 |
+| 2026-07-20 20:10 CST | 按 tenant-2 Intent 重建 Flow | 已读取 tenant-2 已发布 Intent：`greeting`、`query_product`、`product_price_inquiry`、`product_guarantee_inquiry`；删除该租户全部 Flow 版本后重建 4 个同名 draft。当前两款智能戒指商品保留不变。发现现有商品工具缺少 `listActiveProducts`，新草稿发布前仍需补充该工具才能真实列出商品。 |
+| 2026-07-20 19:18 CST | 修复首次问候异常回复 | 新会话无 active Flow/历史任务时返回“您好，我在的，请问有什么可以帮您？”；已有任务时保留继续上下文回复；闲聊固定回复绕过“我帮您确认到”事实前缀。`pnpm run build`、Admin 类型检查、Agent/Skill 测试和全量测试通过。 |
+| 2026-07-20 19:08 CST | 调整手动生成租户服务 Flow 版本策略 | 手动点击生成时，已有 `service_inquiry`、`service_request`、`service_price_inquiry` 会按各自最大版本号递增创建 draft；不再跳过已有 Flow。运行时仍只读取 published 版本，草稿未发布不影响当前线上版本。构建、Admin 类型检查、相关测试和差异检查通过。 |
+| 2026-07-20 19:01 CST | 修正 API 同步后的 Flow 生成依据 | 同步商品应用完成后读取当前租户 active 商品列表和 businessContext，提取商品分类及 serviceFields，调用推荐服务 Flow 工厂生成 `service_inquiry`、`service_request`、`service_price_inquiry`，仅补充缺失 Flow。构建、Admin 类型检查、相关测试和差异检查通过。 |
+| 2026-07-20 18:47 CST | 修复 API 同步失败状态与密钥脱敏 | 指定任务失败原因是商品已应用 2 条后，自动生成租户服务 Flow 时发生唯一键冲突；已改为 `onConflictDoNothing`，避免 Flow 已存在导致同步失败。API Key 中间脱敏固定为 6 个 `*`。验证通过。 |
+| 2026-07-20 18:45 CST | 增加 API 同步配置修改与 Key 脱敏 | 已保存配置新增“修改配置”，API Key 按前 3 位、后 3 位显示，中间使用 `*`；修改保存统一更新 API 同步配置，不再创建一次性普通导入任务。后端构建、Admin 类型检查和差异检查通过。 |
+| 2026-07-20 18:36 CST | 优化 API 同步配置展示 | 在已保存配置区域增加“立即同步”按钮，API 地址、API Key、同步间隔和下次同步时间改为分行展示；Admin 类型检查和差异格式检查通过。 |
+| 2026-07-20 18:32 CST | 排查 API 同步更新 0 条 | 修复历史记录统计在缺少 `appliedCount` 时显示 0 的问题；扩展 API 返回解析支持 `result.list`、`rows`、嵌套 `data` 等结构，继续携带 `updatedAfter` 查询参数；构建、后台类型检查、商品导入测试和差异检查通过。 |
+| 2026-07-20 18:28 CST | 完善 API 同步导入 | “后台同步导入”更名为“API同步导入”；同步配置改为持久保存并展示下次同步时间、密钥脱敏和历史执行记录；`store_api` 同步成功后直接应用商品服务列表，按更新商品信息，并在缺少租户服务 Flow 时自动生成。 |
+| 2026-07-20 18:28 CST | 验证 API 同步导入 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、商品导入测试和 `git diff --check` 通过。 |
+| 2026-07-20 18:11 CST | 移除服务端链接导入中的 store_api | 服务端链接导入平台列表现在过滤 `store_api`，`store_api` 仅用于独立的后台同步导入。Admin 类型检查和差异格式检查通过。 |
+| 2026-07-20 18:08 CST | 恢复服务端链接导入并新增后台同步导入 | 快照导入、服务端链接导入保持原有淘宝抓取字段与任务流程；新增独立后台同步导入标签，支持 API 地址、API Key、同步间隔配置。同步完成后租户缺少服务 Flow 时自动创建草稿。 |
+| 2026-07-20 18:08 CST | 验证导入页面与同步逻辑 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、商品导入测试及 `git diff --check` 通过。 |
+| 2026-07-20 17:47 CST | 调整服务端链接导入为商品同步配置 | 后台服务端链接导入新增 API 地址、API Key、店铺 ID、同步间隔字段，保存后立即同步并由服务端按周期执行；移除无关的淘宝抓取参数，API Key 使用密码输入。 |
+| 2026-07-20 17:47 CST | 验证商品同步配置页面 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、`git diff --check` 通过。 |
+| 2026-07-20 17:18 CST | 新增商户商品同步 API | 新增 `store_api` 商品来源，支持商户管理员配置 API 地址、店铺 ID、Bearer Token 和同步周期；分页拉取后复用商品预览/应用链路，后台返回 Token 脱敏值。 |
+| 2026-07-20 17:18 CST | 新增商品同步定时任务 | 服务启动定时扫描到期来源，创建商品导入任务并投递 BullMQ；同步结果更新来源最近同步时间，数据库初始化兼容已有表结构。 |
+| 2026-07-20 17:18 CST | 验证商品同步改造 | `pnpm run build`、`pnpm --filter convo-admin typecheck`、`pnpm run test:run`（25 个测试文件、244 个测试）和 `git diff --check` 通过。 |
 | 2026-06-17 19:10 CST | 读取 `.kilo/plans/conversational-workflow-engine.md` | 已确认实施计划与边界。 |
 | 2026-06-17 19:11 CST | 创建根目录应用工程目录结构 | 已创建 `src/`、`flows/`、`test/` 等目录，未修改 `.kilo/node_modules`。 |
 | 2026-06-17 19:12 CST | 创建 Node/TypeScript 工程配置 | 已添加 `package.json`、`tsconfig.json`、`vitest.config.ts`、`drizzle.config.ts`、`.env.example`。 |

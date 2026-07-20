@@ -34,7 +34,7 @@ import {
   type ConversationSummary, type ConversationEvent,
   type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductManualTemplateInput,
-  type ProductImportSourceInput, type ProductUpdateInput, type ProductImportPreviewItem,
+  type ProductImportSourceInput, type ProductImportSource, type ProductUpdateInput, type ProductImportPreviewItem,
   type ChannelConfig, type ChannelSaveInput, type ChannelSecretRevealInput, type FeishuWsStatus,
   type FeishuWsVerifyInput, type FeishuWsVerifyResult, type FeishuSendTestInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
@@ -192,6 +192,10 @@ export const adminEndpoints = {
     api.get(withTenant("/product-import/sources", tenantId), optionalArray(z.array(productImportSourceSchema)), signal),
   runProductImport: (input: ProductImportSourceInput, tenantId?: string) =>
     api.post(withTenant("/product-import/run", tenantId), productImportJobSchema, productImportSourceInputSchema.parse(input)),
+  saveProductSync: (input: ProductImportSourceInput, tenantId?: string) =>
+    api.put(withTenant("/product-import/sync", tenantId), productImportSourceSchema, productImportSourceInputSchema.parse(input)),
+  runProductImportSource: (id: string) =>
+    api.post(`/product-import/sources/${encodeURIComponent(id)}/run`, productImportJobSchema),
   createProductImportSnapshotSession: (input: { expiresInMinutes?: number }, tenantId?: string) =>
     api.post(withTenant("/product-import/snapshot-sessions", tenantId), productImportSnapshotSessionSchema, input),
   listProductImportSnapshotSessions: (tenantId?: string, signal?: AbortSignal) =>
@@ -254,7 +258,7 @@ export type {
   LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult, TenantTestMessageResult,
   ConversationSummary, ConversationEvent,
-  Product, ProductImportJob, ProductImportSnapshotSession, ChannelConfig, ChannelSecretRevealInput, FeishuWsStatus,
+  Product, ProductImportJob, ProductImportSnapshotSession, ProductImportSource, ChannelConfig, ChannelSecretRevealInput, FeishuWsStatus,
   FeishuWsVerifyInput, FeishuWsVerifyResult, FeishuSendTestInput,
   HealthStatus, Overview
 };

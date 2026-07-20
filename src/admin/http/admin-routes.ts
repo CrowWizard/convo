@@ -548,26 +548,19 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
       businessContext: toRecord(tenant.settings).businessContext,
       products: serviceProducts
     });
-    const existingRows = await db.select({ flowName: tenantFlowVersions.flowName })
-      .from(tenantFlowVersions)
-      .where(eq(tenantFlowVersions.tenantId, tenantId));
-    const existingNames = new Set(existingRows.map((row) => row.flowName));
     const created: string[] = [];
     const skipped: string[] = [];
 
     for (const definition of generated.flows) {
-      if (existingNames.has(definition.name)) {
-        skipped.push(definition.name);
-        continue;
-      }
+      const version = await nextFlowVersion(db, tenantId, definition.name);
       await db.insert(tenantFlowVersions).values({
         tenantId,
         flowName: definition.name,
-        version: 1,
+        version,
         status: "draft",
         definition
-      });
-      created.push(definition.name);
+      }).onConflictDoNothing({ target: [tenantFlowVersions.tenantId, tenantFlowVersions.flowName, tenantFlowVersions.version] });
+      created.push(`${definition.name}@v${version}`);
     }
 
     reply.status(201);
@@ -1476,7 +1469,38 @@ async function listTools(db: AppDatabase, tenantId: string) {
     eq(tenantToolDefinitions.tenantId, tenantId),
     eq(tenantToolDefinitions.status, "active")
   )).orderBy(desc(tenantToolDefinitions.updatedAt));
-  return tenantRows.map(mapTenantTool);
+  return [...builtInToolDefinitions(tenantId), ...tenantRows.map(mapTenantTool)];
+}
+
+function builtInToolDefinitions(tenantId: string) {
+  return [
+    {
+      id: "built-in:listActiveProducts",
+      tenantId,
+      name: "listActiveProducts",
+      description: "列出当前租户最多 2 个推荐商品，并返回商品总数和是否还有更多商品。",
+      builtIn: true,
+      scope: "global" as const,
+      inputSchema: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 2 }, category: { type: "string" } } },
+      createdAt: new Date(0).toISOString()
+    },
+    {
+      id: "built-in:searchProducts",
+      tenantId,
+      name: "searchProducts",
+      description: "根据关键词搜索当前租户商品。",
+      builtIn: true,
+      scope: "global" as const,
+      inputSchema: { type: "object", properties: { query: { type: "string" }, category: { type: "string" } }, required: ["query"] },
+      createdAt: new Date(0).toISOString()
+    },
+    {
+      id: "built-in:compareProducts", tenantId, name: "compareProducts",
+      description: "对比两款当前租户商品的参数、价格和库存。", builtIn: true, scope: "global" as const,
+      inputSchema: { type: "object", properties: { productIds: { type: "array", minItems: 2, maxItems: 2, items: { type: "string" } } } },
+      createdAt: new Date(0).toISOString()
+    }
+  ];
 }
 
 function mapTenantTool(tool: typeof tenantToolDefinitions.$inferSelect) {

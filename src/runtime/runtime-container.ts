@@ -94,6 +94,10 @@ function createToolOutputMappings(): ToolOutputMapping[] {
         results: "matched_products",
       },
     },
+    {
+      toolName: "listActiveProducts",
+      fieldToSlot: { results: "matched_products" }
+    },
   ];
 }
 

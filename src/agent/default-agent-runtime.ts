@@ -316,6 +316,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
     config: TenantAgentRuntimeConfig,
     policy?: PolicyDecision
   ): Promise<string> {
+    if (policy?.primarySkill === "smalltalk-redirect") {
+      return this.smalltalkReply(context, policy);
+    }
     const policyReply = this.policyFallbackReply(policy);
     if (policyReply !== undefined) return policyReply;
 
@@ -327,6 +330,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
     });
 
     return this.applyResponseStrategy(reply ?? createSalesOpeningReply(config.defaultAgentName), policy);
+  }
+
+  private smalltalkReply(context: RuntimeContext, policy: PolicyDecision): string {
+    const hasConversationContext = context.session.activeFlow !== undefined ||
+      context.session.flowStack.length > 0 ||
+      context.session.policyState.handoff !== undefined;
+    if (!hasConversationContext) return "您好，我在的，请问有什么可以帮您？";
+    return policy.action === "smalltalk_then_resume" ? "我在的，前面那件事可以继续帮您看。" : "我在的。";
   }
 
   private policyFallbackReply(policy: PolicyDecision | undefined): string | undefined {

@@ -117,7 +117,7 @@ export class ToolLoop {
     await this.dependencies.eventRecorder.record(context, "tool_completed", { toolCallId, toolName: result.toolName, result: toolResult });
     await this.dependencies.eventRecorder.recordStateUpdate(context, this.applyToolResultState(context, result.toolName, toolResult));
     const replyDecision = result.policy?.commercialClaim === undefined
-      ? this.dependencies.responseRenderer.checkToolResultForReply(toolResult)
+      ? this.dependencies.responseRenderer.checkToolResultForReply(this.decorateToolResult(result.toolName, toolResult))
       : await this.checkCommercialToolResultForReply(result.policy.commercialClaim, result.policy.subjectKeySlot, context);
     await this.dependencies.recordToolPolicyDecision(
       context,
@@ -137,6 +137,18 @@ export class ToolLoop {
     }
 
     return replyDecision.reply;
+  }
+
+  private decorateToolResult(toolName: string, result: unknown): unknown {
+    if (toolName !== "listActiveProducts" || typeof result !== "object" || result === null || Array.isArray(result)) return result;
+    const record = result as Record<string, unknown>;
+    if (!Array.isArray(record.results)) return result;
+    const products = record.results.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item));
+    const lines = products.map((product, index) => `${index + 1}. ${String(product.name ?? "未命名商品")}${product.description ? `\n   ${String(product.description)}` : product.spec ? `\n   ${String(product.spec)}` : ""}`);
+    const reply = products.length === 0
+      ? "目前暂时没有可介绍的商品。"
+      : `目前有以下商品：\n\n${lines.join("\n\n")}\n\n您对哪一款比较感兴趣？${record.hasMore === true ? "\n\n还有其他商品，我也可以继续为您介绍。" : ""}`;
+    return { ...record, reply };
   }
 
   private applyToolResultState(context: RuntimeContext, toolName: string, toolResult: unknown): StateToolResultUpdate {

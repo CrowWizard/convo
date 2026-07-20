@@ -1,9 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { AppEnv } from "../../config/env.js";
 import type { AppDatabase } from "../../db/drizzle.js";
-import { productImportJobs, productImportPreviewItems } from "../../db/schema/index.js";
+import { productImportJobs, productImportPreviewItems, productImportSources, products, tenantFlowVersions, tenants } from "../../db/schema/index.js";
 import { createProductSourceAdapterRegistry } from "./adapter-registry.js";
-import { buildPreviewItems } from "./diff-apply.js";
+import { applyPreviewItems, buildPreviewItems } from "./diff-apply.js";
+import { createRecommendedServiceFlows } from "../../flow/recommended-service-flow-factory.js";
 import {
   ProductImportControlledError,
   type ProductImportSourceInput,
@@ -62,6 +63,18 @@ export class ProductImportProcessor {
         finishedAt: new Date(),
         updatedAt: new Date()
       }).where(eq(productImportJobs.id, jobId));
+      if (job.kind === "store_api") {
+        const appliedCount = await applyPreviewItems(this.db, job.tenantId, jobId);
+        await this.db.update(productImportJobs).set({
+          summary: { ...summarize(previewItems, discovered.items.length), appliedCount },
+          updatedAt: new Date()
+        }).where(eq(productImportJobs.id, jobId));
+        await ensureTenantServiceFlow(this.db, job.tenantId);
+      }
+      if (job.sourceId !== null) {
+        await this.db.update(productImportSources).set({ lastSyncedAt: new Date(), updatedAt: new Date() })
+          .where(eq(productImportSources.id, job.sourceId));
+      }
     } catch (error) {
       const controlled = error instanceof ProductImportControlledError;
       await this.db.update(productImportJobs).set({
@@ -73,6 +86,38 @@ export class ProductImportProcessor {
       }).where(eq(productImportJobs.id, jobId));
     }
   }
+}
+
+async function ensureTenantServiceFlow(db: AppDatabase, tenantId: string): Promise<void> {
+  const tenantRows = await db.select({ settings: tenants.settings }).from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+  const productRows = await db.select({ category: products.category, attributes: products.attributes }).from(products)
+    .where(and(eq(products.tenantId, tenantId), eq(products.status, "active")));
+  const serviceProducts = productRows.flatMap((product) => {
+    const attributes = toRecord(product.attributes);
+    const serviceFields = attributes.serviceFields;
+    const hasServiceFields = Array.isArray(serviceFields) && serviceFields.some((field) =>
+      typeof field === "string" && field.trim().length > 0
+    );
+    return attributes.itemType === "service" || hasServiceFields
+      ? [{ category: product.category, serviceFields }]
+      : [];
+  });
+  const generated = createRecommendedServiceFlows({
+    businessContext: toRecord(tenantRows[0]?.settings).businessContext,
+    products: serviceProducts
+  });
+  const existingRows = await db.select({ flowName: tenantFlowVersions.flowName }).from(tenantFlowVersions)
+    .where(eq(tenantFlowVersions.tenantId, tenantId));
+  const existingNames = new Set(existingRows.map((row) => row.flowName));
+  for (const definition of generated.flows) {
+    if (existingNames.has(definition.name)) continue;
+    await db.insert(tenantFlowVersions).values({ tenantId, flowName: definition.name, version: 1, status: "draft", definition })
+      .onConflictDoNothing({ target: [tenantFlowVersions.tenantId, tenantFlowVersions.flowName, tenantFlowVersions.version] });
+  }
+}
+
+function toRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
 function summarize(items: Array<{ action: string; confidence: string; warnings: string[] }>, totalDiscovered: number) {

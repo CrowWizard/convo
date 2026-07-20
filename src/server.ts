@@ -14,6 +14,7 @@ import { CachedTenantConfigStore, PostgresTenantConfigStore } from "./tenant/ten
 import { ProductImportProcessor } from "./products/import/product-import-processor.js";
 import { BullMqProductImportQueue, BullMqProductImportWorker } from "./products/import/product-import-queue.js";
 import { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
+import { ProductSyncScheduler } from "./products/import/product-sync-scheduler.js";
 
 const env = loadEnv();
 const channelDb = createDatabase(env.DATABASE_URL);
@@ -32,6 +33,8 @@ const outboundWorker = new BullMqOutboundMessageWorker(env.REDIS_URL, outboundPr
 const productImportQueue = new BullMqProductImportQueue(env.REDIS_URL);
 const productImportProcessor = new ProductImportProcessor(channelDb.db, env);
 const productImportWorker = new BullMqProductImportWorker(env.REDIS_URL, productImportProcessor);
+const productSyncScheduler = new ProductSyncScheduler(channelDb.db, productImportQueue);
+productSyncScheduler.start();
 const feishuWsClientManager = new FeishuWsClientManager({ db: channelDb.db, queue });
 await feishuWsClientManager.start();
 
@@ -56,6 +59,7 @@ const cleanup = async (signal: NodeJS.Signals) => {
     await worker.close();
     await outboundWorker.close();
     await productImportWorker.close();
+    productSyncScheduler.stop();
     await feishuWsClientManager.close();
     await queue.close();
     await outboundQueue.close();

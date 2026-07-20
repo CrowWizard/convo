@@ -94,6 +94,21 @@ export class ResponseRenderer {
     };
   }
 
+  private renderProductDirectoryReply(result: unknown): string | undefined {
+    if (!isRecord(result) || !Array.isArray(result.results)) return undefined;
+    const products = result.results.filter(isRecord);
+    if (products.length === 0) return "目前暂时没有可介绍的商品。";
+    const lines = products.map((product, index) => {
+      const name = readText(product.name) ?? "未命名商品";
+      const spec = readText(product.spec);
+      const description = readText(product.description);
+      const detail = description ?? spec;
+      return `${index + 1}. ${name}${detail ? `\n   ${detail}` : ""}`;
+    });
+    const more = result.hasMore === true ? "\n\n还有其他商品，我也可以继续为您介绍。" : "";
+    return `目前有以下商品：\n\n${lines.join("\n\n")}\n\n您对哪一款比较感兴趣？${more}`;
+  }
+
   private extractToolReply(result: unknown): string | undefined {
     if (typeof result !== "object" || result === null) return undefined;
     const reply = (result as Record<string, unknown>).reply;
@@ -105,4 +120,12 @@ export class ResponseRenderer {
     const source = (result as Record<string, unknown>).legacyToolReplySource;
     return source === "tenant_http_replyField" ? source : undefined;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }

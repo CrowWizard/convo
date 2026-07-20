@@ -37,10 +37,11 @@ const taobaoConfigSchema = z.object({
 }).strict();
 
 const productImportSourceInputSchema = z.object({
-  kind: z.literal("taobao"),
+  kind: z.enum(["taobao", "store_api"]),
   name: z.string().min(1),
   url: z.string().url(),
-  config: taobaoConfigSchema.optional(),
+  config: z.record(z.unknown()).optional(),
+  syncIntervalMinutes: z.number().int().min(0).max(7 * 24 * 60).optional(),
   status: z.enum(["active", "inactive"]).default("active")
 }).strict();
 
@@ -204,6 +205,7 @@ export async function registerProductAdminRoutes(
     assertJsonRequest(request);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(productImportSourceInputSchema, request.body);
+    validateStoreApiInput(input);
     const source = await createSource(db, tenantId, input);
     return mapSource(source);
   }));
@@ -215,11 +217,14 @@ export async function registerProductAdminRoutes(
     const source = await getSourceById(db, id);
     assertTenantAccess(actor, source.tenantId);
     const input = parseBody(productImportSourceInputSchema, request.body);
+    validateStoreApiInput(input);
     const config = input.config ?? defaultTaobaoConfig(input.url);
     const rows = await db.update(productImportSources).set({
       name: input.name,
       url: input.url,
       config,
+      syncIntervalMinutes: input.syncIntervalMinutes ?? null,
+      nextSyncAt: input.syncIntervalMinutes ? new Date(Date.now() + input.syncIntervalMinutes * 60_000) : null,
       status: input.status,
       updatedAt: new Date()
     }).where(eq(productImportSources.id, id)).returning();
@@ -244,6 +249,30 @@ export async function registerProductAdminRoutes(
     const job = await createJobFromSource(db, source, actor.id);
     await enqueue(productImportQueue, job.id);
     return mapJob(job);
+  }));
+
+  app.put("/api/admin/product-import/sync", route(async (request) => {
+    const actor = await requireActor(db, request);
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(productImportSourceInputSchema, request.body);
+    validateStoreApiInput(input);
+    if (input.kind !== "store_api") throw new HttpError(400, "invalid_sync_source", "API同步导入只支持 store_api");
+    const existing = await db.select().from(productImportSources).where(and(
+      eq(productImportSources.tenantId, tenantId), eq(productImportSources.kind, "store_api")
+    )).limit(1);
+    const config = input.config ?? {};
+    const nextSyncAt = new Date(Date.now() + (input.syncIntervalMinutes ?? 60) * 60_000);
+    const rows = existing[0] === undefined
+      ? await db.insert(productImportSources).values({
+        tenantId, kind: input.kind, name: "API同步导入", url: input.url, config,
+        syncIntervalMinutes: input.syncIntervalMinutes ?? 60, nextSyncAt, status: input.status
+      }).returning()
+      : await db.update(productImportSources).set({
+        name: "API同步导入", url: input.url, config,
+        syncIntervalMinutes: input.syncIntervalMinutes ?? 60, nextSyncAt, status: input.status, updatedAt: new Date()
+      }).where(eq(productImportSources.id, existing[0].id)).returning();
+    return mapSource(requireRow(rows[0], "sync_source_not_found", "API同步配置保存失败"));
   }));
 
   app.post("/api/admin/product-import/snapshot-sessions", route(async (request) => {
@@ -608,13 +637,15 @@ function requireRow<T>(row: T | undefined, code: string, message: string): T {
 }
 
 async function createSource(db: AppDatabase, tenantId: string, input: ProductImportSourceInputBody) {
-  const config = input.config ?? defaultTaobaoConfig(input.url);
+    const config = input.config ?? defaultTaobaoConfig(input.url);
   const rows = await db.insert(productImportSources).values({
     tenantId,
     kind: input.kind,
     name: input.name,
     url: input.url,
-    config,
+      config,
+      syncIntervalMinutes: input.syncIntervalMinutes ?? null,
+      nextSyncAt: input.syncIntervalMinutes ? new Date(Date.now() + input.syncIntervalMinutes * 60_000) : null,
     status: input.status ?? "active"
   }).returning();
   return requireRow(rows[0], "source_create_failed", "导入来源创建失败");
@@ -1099,18 +1130,36 @@ async function setProductManualLock(db: AppDatabase, request: FastifyRequest, ma
 }
 
 function mapSource(row: typeof productImportSources.$inferSelect) {
+  const config = { ...row.config };
+  if ("token" in config && typeof config.token === "string") config.token = maskSecret(config.token);
   return {
     id: row.id,
     tenantId: row.tenantId,
     kind: row.kind,
     name: row.name,
     url: row.url,
-    config: row.config,
+    config,
     status: row.status,
     lastJobId: row.lastJobId,
+    syncIntervalMinutes: row.syncIntervalMinutes,
+    nextSyncAt: row.nextSyncAt?.toISOString() ?? null,
+    lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString()
   };
+}
+
+function maskSecret(secret: string): string {
+  if (secret.length <= 6) return `${secret.slice(0, 2)}******`;
+  return `${secret.slice(0, 3)}******${secret.slice(-3)}`;
+}
+
+function validateStoreApiInput(input: ProductImportSourceInputBody): void {
+  if (input.kind !== "store_api") return;
+  const config = input.config ?? {};
+  if (typeof config.baseUrl !== "string" || typeof config.storeId !== "string" || typeof config.token !== "string") {
+    throw new HttpError(400, "invalid_store_api_config", "商品同步接口需要填写 API 地址、店铺 ID 和 Token");
+  }
 }
 
 function mapJob(row: typeof productImportJobs.$inferSelect) {

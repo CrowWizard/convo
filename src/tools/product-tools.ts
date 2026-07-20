@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CommercialEvidence } from "../policy/evidence/commercial-evidence.js";
 import type { Tool } from "./tool.js";
 import type { ProductCatalog, ProductEntry } from "../catalog/product-catalog.js";
+import type { RuntimeContext } from "../runtime/runtime-context.js";
 
 const searchProductsInputSchema = z.object({
   query: z.string().min(1).describe("搜索关键词，如产品名、规格、品类"),
@@ -13,6 +14,15 @@ const getProductByIdInputSchema = z.object({
   productId: z.string().min(1).describe("当前租户商品 ID")
 });
 
+const compareProductsInputSchema = z.object({
+  productIds: z.array(z.string().min(1)).min(2).max(2).optional()
+});
+
+const listActiveProductsInputSchema = z.object({
+  limit: z.number().int().min(1).max(2).default(2),
+  category: z.string().optional()
+});
+
 const formatProductReplyInputSchema = z.object({
   products: z.array(z.record(z.unknown())).describe("产品列表"),
   quantity_hint: z.string().optional(),
@@ -21,6 +31,43 @@ const formatProductReplyInputSchema = z.object({
 
 export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
   return [
+    {
+      name: "compareProducts",
+      description: "对比当前租户两款有效商品的名称、规格、价格和库存；未传商品 ID 时使用最近一次商品目录结果。",
+      schema: compareProductsInputSchema,
+      execute: async (input, context) => {
+        const parsed = compareProductsInputSchema.parse(input);
+        const ids = parsed.productIds ?? readRecentProductIds(context);
+        const products = await Promise.all(ids.slice(0, 2).map((id) => catalog.getById(context.session.tenantId, id)));
+        const valid = products.filter((product): product is ProductEntry => product !== undefined && product.status === "active");
+        if (valid.length < 2) return { reply: "请先从商品列表中选择两款商品，我再帮您对比参数和价格。" };
+        const reply = valid.map((product, index) => `${index + 1}. ${product.name}\n规格：${product.spec || "暂无"}\n价格：${product.price || "暂无报价"}\n库存：${product.stock || "暂无"}`).join("\n\n");
+        return { reply: `两款商品对比如下：\n\n${reply}` };
+      }
+    },
+    {
+      name: "listActiveProducts",
+      description: "列出当前租户所有 active 商品，用于首次介绍商品目录并引导客户选择感兴趣的商品。",
+      schema: listActiveProductsInputSchema,
+      execute: async (input, context) => {
+        const parsed = listActiveProductsInputSchema.parse(input);
+        const products = (await catalog.list(context.session.tenantId, parsed.category))
+          .filter((product) => product.status === "active")
+          .sort(compareRecommendedProducts);
+        const selected = products.slice(0, parsed.limit);
+        const evidence = selected.flatMap((product) => createCatalogEvidence(product));
+        context.temp.commercialEvidence.push(...evidence);
+        return {
+          matchType: products.length === 0 ? "none" : selected.length === 1 ? "single" : "multiple",
+          matchCount: products.length,
+          totalCount: products.length,
+          shownCount: selected.length,
+          hasMore: products.length > selected.length,
+          results: selected.map(formatProductSummary),
+          evidence
+        };
+      }
+    },
     {
       name: "searchProducts",
       description: "根据关键词模糊搜索产品目录，支持按品类筛选。返回匹配结果数量和类型（single/multiple/none）。",
@@ -86,6 +133,32 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
       },
     },
   ];
+}
+
+function readRecentProductIds(context: RuntimeContext): string[] {
+  const values = context.session.slots.matched_products;
+  if (!Array.isArray(values)) return [];
+  return values.slice(0, 2).flatMap((value) => {
+    if (typeof value !== "object" || value === null) return [];
+    const id = (value as Record<string, unknown>).id;
+    return typeof id === "string" ? [id] : [];
+  });
+}
+
+function compareRecommendedProducts(left: ProductEntry, right: ProductEntry): number {
+  const leftAttributes = left.attributes;
+  const rightAttributes = right.attributes;
+  const leftFeatured = leftAttributes.featured === true ? 0 : 1;
+  const rightFeatured = rightAttributes.featured === true ? 0 : 1;
+  if (leftFeatured !== rightFeatured) return leftFeatured - rightFeatured;
+  const leftRank = numberAttribute(leftAttributes.recommendationRank);
+  const rightRank = numberAttribute(rightAttributes.recommendationRank);
+  if (leftRank !== rightRank) return leftRank - rightRank;
+  return left.name.localeCompare(right.name, "zh-CN");
+}
+
+function numberAttribute(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
 }
 
 function createCatalogEvidence(product: ProductEntry): CommercialEvidence[] {

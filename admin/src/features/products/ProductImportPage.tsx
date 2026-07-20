@@ -9,11 +9,11 @@ import { Card } from "@/components/ui/card";
 import { Input, Textarea } from "@/components/ui/input";
 import { TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { adminEndpoints } from "@/lib/endpoints";
-import type { ProductImportJob, ProductImportSnapshotSession } from "@/lib/endpoints";
+import type { ProductImportJob, ProductImportSnapshotSession, ProductImportSource } from "@/lib/endpoints";
 import { useAsync, useMutation } from "@/lib/use-async";
 import { useActiveTenant } from "@/lib/use-tenant";
 
-type ImportMode = "snapshot" | "server";
+type ImportMode = "snapshot" | "server" | "sync";
 
 export function ProductImportPage() {
   const navigate = useNavigate();
@@ -24,10 +24,16 @@ export function ProductImportPage() {
   const [categoryUrls, setCategoryUrls] = useState("");
   const [itemUrls, setItemUrls] = useState("");
   const [useCleaner, setUseCleaner] = useState(true);
+  const [syncApiUrl, setSyncApiUrl] = useState("");
+  const [syncApiKey, setSyncApiKey] = useState("");
+  const [syncIntervalMinutes, setSyncIntervalMinutes] = useState("60");
   const [snapshotExpiresInMinutes, setSnapshotExpiresInMinutes] = useState("");
   const [importMode, setImportMode] = useState<ImportMode>("snapshot");
   const capabilities = useAsync((signal) => adminEndpoints.listProductImportCapabilities(signal), []);
   const mutation = useMutation<ProductImportJob>();
+  const syncMutation = useMutation<ProductImportSource>();
+  const syncSources = useAsync((signal) => adminEndpoints.listProductImportSources(activeTenantId, signal), [activeTenantId]);
+  const syncJobs = useAsync((signal) => adminEndpoints.listProductImportJobs(activeTenantId, signal), [activeTenantId]);
   const snapshotSessions = useAsync(
     (signal) => adminEndpoints.listProductImportSnapshotSessions(activeTenantId, signal),
     [activeTenantId]
@@ -36,20 +42,32 @@ export function ProductImportPage() {
   const cancelSnapshotMutation = useMutation<ProductImportSnapshotSession>();
 
   const submit = async () => {
-    const job = await mutation.submit(() => adminEndpoints.runProductImport({
-      kind: "taobao",
-      name,
-      url,
-      config: {
-        shopUrl: url,
-        categoryUrls: splitLines(categoryUrls),
-        itemUrls: splitLines(itemUrls),
-        maxItems,
-        useCleaner
-      },
+    const saved = await syncMutation.submit(() => adminEndpoints.saveProductSync({
+       kind: "taobao",
+       name,
+       url,
+       config: {
+         shopUrl: url,
+         categoryUrls: splitLines(categoryUrls),
+         itemUrls: splitLines(itemUrls),
+         maxItems,
+         useCleaner
+       },
+       status: "active"
+    }, activeTenantId));
+    if (saved) { syncSources.reload(); syncJobs.reload(); }
+  };
+
+  const saveSync = async () => {
+    const saved = await syncMutation.submit(() => adminEndpoints.saveProductSync({
+      kind: "store_api",
+      name: "API同步导入",
+      url: syncApiUrl,
+      config: { baseUrl: syncApiUrl, storeId: "store-201ec50c-a022-4a54-8a5d-0198716f63e3", token: syncApiKey, pageSize: 100 },
+      syncIntervalMinutes: Number(syncIntervalMinutes),
       status: "active"
     }, activeTenantId));
-    if (job) navigate(`/products/import/${encodeURIComponent(job.id)}`);
+    if (saved) { syncSources.reload(); syncJobs.reload(); }
   };
 
   const createSnapshotSession = async () => {
@@ -72,7 +90,7 @@ export function ProductImportPage() {
     <>
       <PageHeader
         title="商品导入"
-        description="支持快照导入和服务端链接导入，预览确认后再写入商品服务列表。"
+        description="支持快照导入、服务端链接导入和 API 同步导入。"
         actions={<Link to="/products" className={buttonClasses("outline", "sm")}><ArrowLeft size={14} /> 返回</Link>}
       />
       <ImportModeTabs value={importMode} onChange={setImportMode} />
@@ -91,7 +109,7 @@ export function ProductImportPage() {
           cancelSession={cancelSnapshotSession}
           canceling={cancelSnapshotMutation.submitting}
         />
-      ) : (
+      ) : importMode === "server" ? (
         <AsyncBoundary
           loading={capabilities.loading}
           error={capabilities.error}
@@ -100,25 +118,28 @@ export function ProductImportPage() {
         >
           {(rows) => (
             <ServerLinkImportPanel
-              rows={rows}
-              name={name}
-              setName={setName}
-              url={url}
-              setUrl={setUrl}
-              maxItems={maxItems}
-              setMaxItems={setMaxItems}
-              categoryUrls={categoryUrls}
-              setCategoryUrls={setCategoryUrls}
-              itemUrls={itemUrls}
-              setItemUrls={setItemUrls}
-              useCleaner={useCleaner}
-              setUseCleaner={setUseCleaner}
+               rows={rows.filter((item) => item.kind !== "store_api")}
+               name={name} setName={setName} url={url} setUrl={setUrl} maxItems={maxItems} setMaxItems={setMaxItems}
+               categoryUrls={categoryUrls} setCategoryUrls={setCategoryUrls} itemUrls={itemUrls} setItemUrls={setItemUrls}
+               useCleaner={useCleaner} setUseCleaner={setUseCleaner}
               error={mutation.error?.message}
               submitting={mutation.submitting}
               submit={submit}
             />
           )}
         </AsyncBoundary>
+      ) : (
+        <BackgroundSyncPanel apiUrl={syncApiUrl} setApiUrl={setSyncApiUrl} apiKey={syncApiKey} setApiKey={setSyncApiKey}
+          interval={syncIntervalMinutes} setInterval={setSyncIntervalMinutes} error={syncMutation.error?.message}
+          submitting={syncMutation.submitting} submit={saveSync} source={syncSources.data?.find((item) => item.kind === "store_api")}
+           jobs={syncJobs.data?.filter((job) => job.kind === "store_api") ?? []}
+           runNow={async () => {
+             if (!syncSources.data) return;
+             const source = syncSources.data.find((item) => item.kind === "store_api");
+             if (!source) return;
+             await adminEndpoints.runProductImportSource(source.id);
+             syncJobs.reload();
+           }} />
       )}
     </>
   );
@@ -135,6 +156,7 @@ function ImportModeTabs({
     <div className="mt-5 inline-flex rounded-lg border border-border bg-muted/30 p-1">
       <ImportModeTab active={value === "snapshot"} onClick={() => onChange("snapshot")}>快照导入</ImportModeTab>
       <ImportModeTab active={value === "server"} onClick={() => onChange("server")}>服务端链接导入</ImportModeTab>
+      <ImportModeTab active={value === "sync"} onClick={() => onChange("sync")}>API同步导入</ImportModeTab>
     </div>
   );
 }
@@ -164,35 +186,16 @@ function ImportModeTab({
 
 function ServerLinkImportPanel({
   rows,
-  name,
-  setName,
-  url,
-  setUrl,
-  maxItems,
-  setMaxItems,
-  categoryUrls,
-  setCategoryUrls,
-  itemUrls,
-  setItemUrls,
-  useCleaner,
-  setUseCleaner,
+  name, setName, url, setUrl, maxItems, setMaxItems, categoryUrls, setCategoryUrls, itemUrls, setItemUrls,
+  useCleaner, setUseCleaner,
   error,
   submitting,
   submit
 }: {
   rows: Array<{ kind: string; enabled: boolean }>;
-  name: string;
-  setName: (value: string) => void;
-  url: string;
-  setUrl: (value: string) => void;
-  maxItems: number;
-  setMaxItems: (value: number) => void;
-  categoryUrls: string;
-  setCategoryUrls: (value: string) => void;
-  itemUrls: string;
-  setItemUrls: (value: string) => void;
-  useCleaner: boolean;
-  setUseCleaner: (value: boolean) => void;
+  name: string; setName: (value: string) => void; url: string; setUrl: (value: string) => void;
+  maxItems: number; setMaxItems: (value: number) => void; categoryUrls: string; setCategoryUrls: (value: string) => void;
+  itemUrls: string; setItemUrls: (value: string) => void; useCleaner: boolean; setUseCleaner: (value: boolean) => void;
   error: string | undefined;
   submitting: boolean;
   submit: () => void;
@@ -219,21 +222,11 @@ function ServerLinkImportPanel({
         <FieldGroup label="最大商品数">
           <Input type="number" value={maxItems} onChange={(event) => setMaxItems(Number(event.target.value))} />
         </FieldGroup>
-        <details className="rounded-lg border border-border p-4">
-          <summary className="cursor-pointer text-sm font-medium">高级参数</summary>
-          <div className="mt-4 space-y-4">
-            <FieldGroup label="分类 URL（每行一个）">
-              <Textarea rows={4} value={categoryUrls} onChange={(event) => setCategoryUrls(event.target.value)} />
-            </FieldGroup>
-            <FieldGroup label="单品 URL（每行一个）">
-              <Textarea rows={4} value={itemUrls} onChange={(event) => setItemUrls(event.target.value)} />
-            </FieldGroup>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={useCleaner} onChange={(event) => setUseCleaner(event.target.checked)} />
-              启用 LLM 清洗（配置 ITEM_CLEANER_* 时生效）
-            </label>
-          </div>
-        </details>
+        <details className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">高级参数</summary>
+          <div className="mt-4 space-y-4"><FieldGroup label="分类 URL（每行一个）"><Textarea rows={4} value={categoryUrls} onChange={(event) => setCategoryUrls(event.target.value)} /></FieldGroup>
+            <FieldGroup label="单品 URL（每行一个）"><Textarea rows={4} value={itemUrls} onChange={(event) => setItemUrls(event.target.value)} /></FieldGroup>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={useCleaner} onChange={(event) => setUseCleaner(event.target.checked)} />启用 LLM 清洗（配置 ITEM_CLEANER_* 时生效）</label>
+          </div></details>
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
         <Button variant="primary" onClick={submit} disabled={submitting || !url}>创建导入任务</Button>
       </Card>
@@ -241,12 +234,28 @@ function ServerLinkImportPanel({
         <div className="flex items-start gap-2 text-sm">
           <AlertTriangle size={16} className="mt-0.5 text-muted-foreground" />
           <p className="text-muted-foreground">
-            服务端链接导入依赖 `ITEM_SCRAPE_USER_DATA_DIR`。快照导入适合人工打开商品页后上传页面快照。
+             服务端链接导入依赖 `ITEM_SCRAPE_USER_DATA_DIR`。快照导入适合人工打开商品页后上传页面快照。
           </p>
         </div>
       </Card>
     </div>
   );
+}
+
+function BackgroundSyncPanel({ apiUrl, setApiUrl, apiKey, setApiKey, interval, setInterval, error, submitting, submit, source, jobs, runNow }: {
+  apiUrl: string; setApiUrl: (value: string) => void; apiKey: string; setApiKey: (value: string) => void;
+  interval: string; setInterval: (value: string) => void; error?: string; submitting: boolean; submit: () => void;
+  source?: ProductImportSource; jobs: ProductImportJob[]; runNow: () => Promise<void>;
+}) {
+  return <div className="mt-5 space-y-5"><Card className="max-w-2xl p-5 space-y-4">
+    <div><h2 className="text-sm font-semibold">API同步导入</h2><p className="mt-1 text-sm text-muted-foreground">服务端按同步间隔拉取最新商品，直接更新商品服务列表。</p></div>
+    <FieldGroup label="API 地址"><Input value={apiUrl} onChange={(event) => setApiUrl(event.target.value)} placeholder="http://154.219.102.26" /></FieldGroup>
+    <FieldGroup label="API Key"><Input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="请输入 API Key" /></FieldGroup>
+    <FieldGroup label="同步间隔时间（分钟）"><Input type="number" min={1} value={interval} onChange={(event) => setInterval(event.target.value)} /></FieldGroup>
+    {error ? <p className="text-sm text-destructive">{error}</p> : null}
+    <Button variant="primary" onClick={submit} disabled={submitting || !apiUrl || !apiKey}>保存同步配置</Button>
+  </Card>{source ? <Card className="max-w-2xl p-5"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold">已保存配置</h3><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => void runNow()}>立即同步</Button><Button size="sm" variant="outline" onClick={() => { setApiUrl(source.url ?? ""); setApiKey(""); setInterval(String(source.syncIntervalMinutes ?? 60)); }}>修改配置</Button></div></div><dl className="mt-3 space-y-2 text-sm"><div><dt className="text-muted-foreground">API 地址</dt><dd className="break-all">{source.url}</dd></div><div><dt className="text-muted-foreground">API Key</dt><dd>{String(source.config.token ?? "未设置")}</dd></div><div><dt className="text-muted-foreground">同步间隔</dt><dd>{source.syncIntervalMinutes ?? "未设置"} 分钟</dd></div><div><dt className="text-muted-foreground">下次同步</dt><dd>{source.nextSyncAt ?? "未安排"}</dd></div></dl></Card> : null}
+   <Card className="max-w-2xl p-5"><h3 className="text-sm font-semibold">历史执行记录</h3><div className="mt-3 space-y-2">{jobs.length === 0 ? <p className="text-sm text-muted-foreground">暂无执行记录</p> : jobs.slice(0, 10).map((job) => <div key={job.id} className="flex justify-between border-b border-border pb-2 text-sm"><span>{job.createdAt}</span><span>{job.status}，更新 {String(job.summary.appliedCount ?? job.summary.totalPreview ?? 0)} 条</span></div>)}</div></Card></div>;
 }
 
 function SnapshotImportPanel({

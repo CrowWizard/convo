@@ -430,7 +430,7 @@ export type ConversationEvent = z.infer<typeof conversationEventSchema>;
 
 /* ----------------------------- product import ------------------------------ */
 
-export const productSourceKindSchema = z.enum(["taobao", "jd", "pdd", "1688", "custom_text"]);
+export const productSourceKindSchema = z.enum(["taobao", "jd", "pdd", "1688", "custom_text", "store_api"]);
 
 export const productImportCapabilitySchema = z.object({
   kind: productSourceKindSchema,
@@ -447,10 +447,11 @@ export const taobaoImportConfigSchema = z.object({
 });
 
 export const productImportSourceInputSchema = z.object({
-  kind: z.literal("taobao"),
+  kind: z.enum(["taobao", "store_api"]),
   name: z.string().min(1),
   url: z.string().url(),
-  config: taobaoImportConfigSchema.optional(),
+  config: z.record(z.unknown()).optional(),
+  syncIntervalMinutes: z.number().int().min(0).max(7 * 24 * 60).optional(),
   status: z.enum(["active", "inactive"]).default("active")
 });
 
@@ -464,7 +465,10 @@ export const productImportSourceSchema = z.object({
   status: z.string(),
   lastJobId: z.string().nullable(),
   createdAt: z.string(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  syncIntervalMinutes: z.number().nullable(),
+  nextSyncAt: z.string().nullable(),
+  lastSyncedAt: z.string().nullable()
 });
 
 export const productImportJobSchema = z.object({

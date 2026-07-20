@@ -143,12 +143,15 @@ async function createTables() {
       CREATE TABLE IF NOT EXISTS product_import_sources (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         tenant_id TEXT NOT NULL REFERENCES tenants(id),
-        kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688')),
+         kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688', 'store_api')),
         name TEXT NOT NULL,
         url TEXT,
         config JSONB NOT NULL DEFAULT '{}',
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
-        last_job_id UUID,
+         last_job_id UUID,
+         sync_interval_minutes INTEGER,
+         next_sync_at TIMESTAMPTZ,
+         last_synced_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
@@ -184,7 +187,7 @@ async function createTables() {
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         tenant_id TEXT NOT NULL REFERENCES tenants(id),
         source_id UUID REFERENCES product_import_sources(id),
-        kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688')),
+         kind TEXT NOT NULL CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688', 'store_api')),
         status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'canceled')),
         input JSONB NOT NULL DEFAULT '{}',
         summary JSONB NOT NULL DEFAULT '{}',
@@ -246,6 +249,16 @@ async function createTables() {
         title TEXT NOT NULL DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE product_import_sources ADD COLUMN IF NOT EXISTS sync_interval_minutes INTEGER;
+      ALTER TABLE product_import_sources ADD COLUMN IF NOT EXISTS next_sync_at TIMESTAMPTZ;
+      ALTER TABLE product_import_sources ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMPTZ;
+      ALTER TABLE product_import_sources DROP CONSTRAINT IF EXISTS product_import_sources_kind_check;
+      ALTER TABLE product_import_sources ADD CONSTRAINT product_import_sources_kind_check
+        CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688', 'store_api'));
+      ALTER TABLE product_import_jobs DROP CONSTRAINT IF EXISTS product_import_jobs_kind_check;
+      ALTER TABLE product_import_jobs ADD CONSTRAINT product_import_jobs_kind_check
+        CHECK (kind IN ('taobao', 'jd', 'pdd', 'custom_text', '1688', 'store_api'));
 
       ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS tenant_id TEXT;
       ALTER TABLE product_import_snapshot_uploads ADD COLUMN IF NOT EXISTS schema_version TEXT;
