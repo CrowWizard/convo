@@ -145,8 +145,9 @@ function IntentRulesCard({
                 </FieldGroup>
                 <FieldGroup label="客户示例" helper="每行一条，写客户真实会说的话。">
                   <Textarea
-                    value={rule.examples.join("\n")}
-                    onChange={(e) => updateRule(idx, { examples: e.target.value.split("\n").filter(Boolean) })}
+                     value={rule.examples.join("\n")}
+                     onChange={(e) => updateRule(idx, { examples: e.target.value.split("\n") })}
+                     onBlur={(e) => updateRule(idx, { examples: e.target.value.split("\n").filter((example) => example.trim().length > 0) })}
                     rows={6}
                     placeholder={"家里有蟑螂怎么办\n想预约上门服务\n这个怎么收费"}
                     className="resize-y"

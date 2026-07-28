@@ -140,6 +140,7 @@ export class ToolLoop {
   }
 
   private decorateToolResult(toolName: string, result: unknown): unknown {
+    if (toolName === "compareProducts") return result;
     if (toolName !== "listActiveProducts" || typeof result !== "object" || result === null || Array.isArray(result)) return result;
     const record = result as Record<string, unknown>;
     if (!Array.isArray(record.results)) return result;

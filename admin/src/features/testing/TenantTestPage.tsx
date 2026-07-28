@@ -119,7 +119,9 @@ export function TenantTestPage() {
                 <RefreshCw size={16} />
                 重置会话
               </Button>
-              <Badge variant="outline">session: {sessionId.slice(-8)}</Badge>
+               <Badge variant={selectedConversationId === undefined ? "outline" : "secondary"}>
+                 {selectedConversationId === undefined ? "新会话" : "继续此会话"} · session: {sessionId}
+               </Badge>
               {send.error ? <span className="text-xs text-destructive">{send.error.message}</span> : null}
             </div>
 
@@ -147,23 +149,36 @@ export function TenantTestPage() {
                   ) : (
                     <div className="space-y-2">
                       {items.map((item) => (
+                        <div key={item.id}>
                         <div
-                          key={item.id}
-                          className="flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+                           className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40 ${selectedConversationId === item.id ? "rounded-t-md rounded-b-none bg-primary/15" : ""}`}
                           role="button"
                           tabIndex={0}
-                          onClick={() => setSelectedConversationId(item.id)}
+                            onClick={() => {
+                              const isSelected = selectedConversationId === item.id;
+                              setSelectedConversationId(isSelected ? undefined : item.id);
+                              setSessionId(isSelected ? createSessionId() : item.id);
+                              setCurrentTurns([]);
+                              send.reset();
+                            }}
                           onKeyDown={(event) => {
-                            if (event.key === "Enter" || event.key === " ") setSelectedConversationId(item.id);
+                             if (event.key === "Enter" || event.key === " ") {
+                               event.preventDefault();
+                                const isSelected = selectedConversationId === item.id;
+                                setSelectedConversationId(isSelected ? undefined : item.id);
+                                setSessionId(isSelected ? createSessionId() : item.id);
+                                setCurrentTurns([]);
+                               send.reset();
+                             }
                           }}
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <MessageSquare size={14} className="shrink-0 text-muted-foreground" />
                             <span className="font-mono text-xs">{item.id.slice(0, 8)}</span>
                           </span>
-                          <span className="flex items-center gap-2">
-                            <span className="text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</span>
-                            <Button
+                           <span className="flex items-center gap-2">
+                             <span className="text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</span>
+                             <Button
                               variant="ghost"
                               size="sm"
                               className="text-destructive hover:text-destructive"
@@ -174,7 +189,10 @@ export function TenantTestPage() {
                                   adminEndpoints.deleteTenantTestConversation(item.id, activeTenantId)
                                 );
                                 if (result === undefined) return;
-                                if (selectedConversationId === item.id) setSelectedConversationId(undefined);
+                                 if (selectedConversationId === item.id) {
+                                   setSelectedConversationId(undefined);
+                                   setSessionId(createSessionId());
+                                 }
                                 conversations.reload();
                               }}
                             >
@@ -182,48 +200,52 @@ export function TenantTestPage() {
                               删除
                             </Button>
                           </span>
+                          </div>
+                         {selectedConversationId === item.id ? (
+                             <div className="-mt-2 rounded-b-md border border-t-0 rounded-b-md bg-primary/5 p-4">
+                             <AsyncBoundary
+                               loading={selectedEvents.loading}
+                               error={selectedEvents.error}
+                               data={selectedTurns}
+                               onRetry={selectedEvents.reload}
+                             >
+                               {(turns) => turns.length === 0 ? (
+                                 <p className="text-sm text-muted-foreground">这条测试记录暂无可展示的问答内容。</p>
+                               ) : (
+                                 <div className="space-y-3">
+                                   <div className="flex items-center justify-between gap-2">
+                                     <h3 className="text-sm font-medium">测试记录内容</h3>
+                                     <span className="text-xs text-muted-foreground">
+                                       显示 {visibleSelectedTurns.length} / {turns.length} 轮
+                                     </span>
+                                   </div>
+                                   {canLoadMoreHistory ? (
+                                     <Button
+                                       variant="ghost"
+                                       size="sm"
+                                       className="w-full"
+                                       onClick={(event) => {
+                                         event.stopPropagation();
+                                         setVisibleHistoryTurns((count) => count + HISTORY_PAGE_SIZE);
+                                       }}
+                                     >
+                                       继续加载 5 轮
+                                     </Button>
+                                   ) : null}
+                                   {visibleSelectedTurns.map((turn, index) => (
+                                     <TestTurnView key={`${turn.sessionId}:${index}`} turn={turn} />
+                                    ))}
+                                 </div>
+                               )}
+                             </AsyncBoundary>
+                            </div>
+                          ) : null}
                         </div>
-                      ))}
+                        ))}
                     </div>
                   )}
                   {removeConversation.error ? <p className="mt-2 text-xs text-destructive">{removeConversation.error.message}</p> : null}
 
-                  {selectedConversationId !== undefined ? (
-                    <div className="mt-4 rounded-lg border bg-muted/20 p-4">
-                      <AsyncBoundary
-                        loading={selectedEvents.loading}
-                        error={selectedEvents.error}
-                        data={selectedTurns}
-                        onRetry={selectedEvents.reload}
-                      >
-                        {(turns) => turns.length === 0 ? (
-                          <p className="text-sm text-muted-foreground">这条测试记录暂无可展示的问答内容。</p>
-                        ) : (
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <h3 className="text-sm font-medium">测试记录内容</h3>
-                              <span className="text-xs text-muted-foreground">
-                                显示 {visibleSelectedTurns.length} / {turns.length} 轮
-                              </span>
-                            </div>
-                            {canLoadMoreHistory ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="w-full"
-                                onClick={() => setVisibleHistoryTurns((count) => count + HISTORY_PAGE_SIZE)}
-                              >
-                                继续加载 5 轮
-                              </Button>
-                            ) : null}
-                            {visibleSelectedTurns.map((turn, index) => (
-                              <TestTurnView key={`${turn.sessionId}:${index}`} turn={turn} />
-                            ))}
-                          </div>
-                        )}
-                      </AsyncBoundary>
-                    </div>
-                  ) : null}
                 </div>
               )}
             </AsyncBoundary>
@@ -297,8 +319,8 @@ export function TenantTestPage() {
   );
 }
 
-function createSessionId(): string {
-  return `admin-test:${createBrowserId()}`;
+ function createSessionId(): string {
+   return createBrowserId();
 }
 
 function createBrowserId(): string {

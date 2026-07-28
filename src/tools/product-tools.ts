@@ -40,9 +40,20 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
         const ids = parsed.productIds ?? readRecentProductIds(context);
         const products = await Promise.all(ids.slice(0, 2).map((id) => catalog.getById(context.session.tenantId, id)));
         const valid = products.filter((product): product is ProductEntry => product !== undefined && product.status === "active");
-        if (valid.length < 2) return { reply: "请先从商品列表中选择两款商品，我再帮您对比参数和价格。" };
-        const reply = valid.map((product, index) => `${index + 1}. ${product.name}\n规格：${product.spec || "暂无"}\n价格：${product.price || "暂无报价"}\n库存：${product.stock || "暂无"}`).join("\n\n");
-        return { reply: `两款商品对比如下：\n\n${reply}` };
+        if (valid.length < 2) return { reply: "您把要比较的两款商品发我，我帮您看看功能和价格。" };
+        const featureSets = valid.map((product) => new Set(readProductFeatures(product).split("、").filter(Boolean)));
+        const firstFeatures = featureSets[0] ?? new Set<string>();
+        const firstProduct = valid[0];
+        const secondProduct = valid[1];
+        const commonFeatures = [...firstFeatures].filter((feature) => featureSets.every((features) => features.has(feature)));
+        const differences = firstProduct !== undefined && secondProduct !== undefined
+          ? `第一款是${titleDifference(firstProduct.name, secondProduct.name)}；第二款是${titleDifference(secondProduct.name, firstProduct.name)}`
+          : "商品标题信息没有明显差异";
+        const priceText = valid.every((product) => product.price.trim().length > 0)
+          ? `价格上，第一款是${firstProduct?.price}，第二款是${secondProduct?.price}。`
+          : "商品资料里暂时没有完整价格，所以价格差异还无法确认。";
+        const featureText = commonFeatures.length > 0 ? `这两款的功能基本一样，都支持${commonFeatures.join("、")}。` : "这两款的功能信息目前不够完整，暂时无法确认共同功能。";
+        return { reply: `${featureText}\n\n目前能确认的区别是，${differences}。${priceText}\n\n如果您主要看功能，两款都可以；如果您在意具体差异，建议再确认一下商品详情。` };
       }
     },
     {
@@ -133,6 +144,20 @@ export function createProductTools(catalog: ProductCatalog): Tool<unknown>[] {
       },
     },
   ];
+}
+
+function readProductFeatures(product: ProductEntry): string {
+  const attributes = product.attributes;
+  const values = [attributes.features, attributes.feature, attributes.functions, attributes.sellingPoints, product.description]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (values.length > 0) return values.join("；");
+  const titleFeatures = ["心率", "血氧", "睡眠监测", "遥控拍照"].filter((feature) => product.name.includes(feature));
+  return titleFeatures.join("、");
+}
+
+function titleDifference(current: string, other: string): string {
+  const currentParts = current.split(/\s+/).filter((part) => part.length > 0 && !other.includes(part));
+  return currentParts.length > 0 ? `标题中标注了${currentParts.join("、")}` : "标题信息没有明显差异";
 }
 
 function readRecentProductIds(context: RuntimeContext): string[] {
