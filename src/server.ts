@@ -40,8 +40,10 @@ await feishuWsClientManager.start();
 
 const app = await createApp(runtime, {
   channels,
-  queue,
-  admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue, feishuWsStatusProvider: feishuWsClientManager }
+   queue,
+   outboundQueue,
+   admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue, feishuWsStatusProvider: feishuWsClientManager }
+
 });
 
 let shuttingDown = false;

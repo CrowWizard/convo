@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Activity, Workflow, Route, Wrench, Cpu, BookOpen, Building2, Settings, PackageSearch, MessageSquare, FileText, FlaskConical
+  LayoutDashboard, Activity, Workflow, Route, Wrench, Cpu, BookOpen, Building2, Settings, PackageSearch, MessageSquare, FileText, FlaskConical, KeyRound
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -46,7 +46,9 @@ export const navGroups: NavGroup[] = [
       { id: "tools", label: "工具", to: "/tools", icon: Wrench, description: "工具列表与试运行", roles: ["tenant_admin"] },
       { id: "providers-llm", label: "槽位提取服务", to: "/providers/llm", icon: Cpu, description: "槽位提取配置", roles: ["platform_admin"] },
       { id: "providers-knowledge", label: "知识检索服务", to: "/providers/knowledge", icon: BookOpen, description: "检索配置", roles: ["platform_admin"] },
-      { id: "channels", label: "渠道", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置", roles: ["tenant_admin"] }
+       { id: "channels", label: "渠道", to: "/channels", icon: MessageSquare, description: "渠道接入与凭证配置", roles: ["tenant_admin"] },
+       { id: "applications", label: "应用", to: "/applications", icon: KeyRound, description: "应用与 API Key 管理", roles: ["tenant_admin"] }
+
     ]
   },
   {

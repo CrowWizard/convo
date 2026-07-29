@@ -16,6 +16,7 @@ import {
   tenantFlowVersions,
   tenantIntentVersions,
   tenantProviderConfigs,
+  tenantApplications,
   tenantToolDefinitions,
   tenants,
   products
@@ -124,6 +125,7 @@ const tenantTestMessageInputSchema = z.object({
   message: z.string().min(1).max(2_000),
   sessionId: z.string().min(1).optional()
 }).strict();
+const tenantApplicationCreateInputSchema = z.object({ name: z.string().min(1).max(100) }).strict();
 
 const toolCreateInputSchema = z.object({
   name: z.string().min(1),
@@ -850,6 +852,65 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     return { ok: true, data: { dryRun: true }, latencyMs: 0 };
   }));
 
+  app.get("/api/admin/applications", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const rows = await db.select().from(tenantApplications).where(eq(tenantApplications.tenantId, tenantId))
+      .orderBy(desc(tenantApplications.createdAt));
+    return rows.map(serializeTenantApplication);
+  }));
+
+  app.post("/api/admin/applications", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(tenantApplicationCreateInputSchema, request.body);
+    const key = `conv_${randomBytes(32).toString("base64url")}`;
+    const now = new Date();
+    const inserted = await db.insert(tenantApplications).values({
+      tenantId,
+      name: input.name.trim(),
+      keyHash: hashToken(key),
+      keyPrefix: key.slice(0, 13),
+      createdAt: now,
+      updatedAt: now
+    }).returning();
+    const application = requireRow(inserted[0], "application_create_failed", "应用创建失败");
+    return { ...serializeTenantApplication(application), key };
+  }));
+
+  app.delete("/api/admin/applications/:applicationId", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const applicationId = readParam(request, "applicationId");
+    const rows = await db.select().from(tenantApplications).where(and(
+      eq(tenantApplications.id, applicationId),
+      eq(tenantApplications.tenantId, tenantId)
+    )).limit(1);
+    const application = requireRow(rows[0], "application_not_found", "应用不存在");
+    await db.delete(tenantApplications).where(eq(tenantApplications.id, application.id));
+    return { ok: true };
+  }));
+
+  app.post("/api/admin/applications/:applicationId/revoke", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const applicationId = readParam(request, "applicationId");
+    const rows = await db.select().from(tenantApplications).where(and(
+      eq(tenantApplications.id, applicationId),
+      eq(tenantApplications.tenantId, tenantId)
+    )).limit(1);
+    const application = requireRow(rows[0], "application_not_found", "应用不存在");
+    await db.update(tenantApplications).set({ active: false, updatedAt: new Date() })
+      .where(eq(tenantApplications.id, application.id));
+    return { ok: true };
+  }));
+
   app.get("/api/admin/conversations", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
@@ -951,6 +1012,17 @@ function mapActor(row: typeof adminAccounts.$inferSelect, sessionHash: string): 
     tenantId: row.tenantId,
     status: row.status as AdminStatus,
     sessionHash
+  };
+}
+
+function serializeTenantApplication(row: typeof tenantApplications.$inferSelect) {
+  return {
+    id: row.id,
+    name: row.name,
+    keyPrefix: row.keyPrefix,
+    active: row.active,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString()
   };
 }
 

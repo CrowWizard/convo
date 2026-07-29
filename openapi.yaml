@@ -1,0 +1,230 @@
+openapi: 3.0.3
+info:
+  title: 租户应用会话 API
+  version: 1.0.0
+  description: |
+    使用租户应用 API Key 查询会话、读取最新三条消息及向会话发送消息。
+    每个 API Key 只能访问其所属租户的数据。
+servers:
+  - url: /
+security:
+  - BearerAuth: []
+paths:
+  /api/apps/conversations:
+    get:
+      tags:
+        - 会话
+      summary: 获取会话列表
+      description: 返回当前 API Key 所属租户最近更新的最多 20 个正式会话，按更新时间倒序；不包含后台试聊产生的 `admin-test` 会话。
+      operationId: listConversations
+      responses:
+        '200':
+          description: 会话列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/apps/conversations/{conversationId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags:
+        - 消息
+      summary: 获取会话最新消息
+      description: 返回指定会话最新的最多 20 条用户或助手消息，按创建时间正序排列。
+      operationId: listLatestMessages
+      responses:
+        '200':
+          description: 最新消息列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationMessage'
+        '400':
+          $ref: '#/components/responses/InvalidConversationId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ConversationNotFound'
+    post:
+      tags:
+        - 消息
+      summary: 通过渠道向客户主动发送消息
+      description: |
+        将消息异步投递至指定会话对应的外部渠道，由渠道 Worker 向客户发送。
+        此接口不会触发 AI、Flow 或自动回复。会话必须属于当前 API Key 所属租户，且渠道和外部会话标识可用。
+      operationId: sendConversationMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+      responses:
+        '202':
+          description: 消息已进入渠道发送队列
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '400':
+          description: 请求体不符合要求
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_request
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/ConversationNotFound'
+        '409':
+          description: 会话没有可用的渠道或外部会话标识
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: conversation_unavailable
+        '503':
+          description: 渠道发送队列暂不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: outbound_queue_unavailable
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: API Key
+      description: "在租户后台的‘应用’页面创建并复制 API Key，使用 Authorization: Bearer <API Key> 传递。"
+  parameters:
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      description: 会话 UUID。
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Unauthorized:
+      description: 缺少、无效或已停用的 API Key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: unauthorized
+    InvalidConversationId:
+      description: 会话 ID 无效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: invalid_conversation_id
+    ConversationNotFound:
+      description: 会话不存在或不属于当前租户
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: conversation_not_found
+  schemas:
+    Conversation:
+      type: object
+      required:
+        - id
+        - userId
+        - channel
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 会话 ID。
+        userId:
+          type: string
+          description: 会话用户 ID。
+        channel:
+          type: string
+          description: 会话来源渠道。
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ConversationMessage:
+      type: object
+      required:
+        - id
+        - role
+        - content
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+            - user
+            - assistant
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    SendMessageRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: 发送给会话的文本消息。
+    SendMessageResponse:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 渠道出站消息 ID。
+        status:
+          type: string
+          enum:
+            - queued
+          description: 消息已进入异步渠道发送队列。
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: 错误码。
+        details:
+          description: 参数校验错误的详细信息，仅 invalid_request 时可能返回。
+          nullable: true
+          type: object
+          additionalProperties: true

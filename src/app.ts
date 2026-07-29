@@ -4,16 +4,18 @@ import { registerChannelAdminRoutes } from "./admin/http/channel-admin-routes.js
 import { registerProductAdminRoutes } from "./admin/http/product-admin-routes.js";
 import { registerChannelWebhookController } from "./api/channel-webhook.controller.js";
 import { registerChatController } from "./api/chat.controller.js";
+import { registerApplicationApiRoutes } from "./api/application-api-routes.js";
 import type { ChannelRegistry } from "./channels/registry.js";
 import type { AppDatabase } from "./db/drizzle.js";
 import type { ProductImportJobQueue } from "./products/import/product-import-queue.js";
-import type { IncomingMessageQueue } from "./queue/message-queue.js";
+import type { IncomingMessageQueue, OutboundMessageQueue } from "./queue/message-queue.js";
 import type { RuntimeService } from "./runtime/runtime.service.js";
 import type { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
 
 type CreateAppOptions = {
   channels?: ChannelRegistry;
   queue?: IncomingMessageQueue;
+  outboundQueue?: OutboundMessageQueue;
   admin?: {
     db: AppDatabase;
     redisUrl: string;
@@ -29,6 +31,10 @@ export async function createApp(runtime: RuntimeService, options: CreateAppOptio
 
   app.get("/health", async () => ({ status: "ok" }));
   await registerChatController(app, runtime);
+
+  if (options.admin !== undefined && options.channels !== undefined && options.outboundQueue !== undefined) {
+    await registerApplicationApiRoutes(app, options.admin.db, options.channels, options.outboundQueue);
+  }
 
   if (options.admin !== undefined) {
     await registerAdminRoutes(app, { ...options.admin, runtime });

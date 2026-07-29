@@ -17,5 +17,6 @@ export { productManualTemplates } from "./product-manual-templates.js";
 export { adminAccounts } from "./admin-accounts.js";
 export { adminSessions } from "./admin-sessions.js";
 export { tenantProviderConfigs } from "./tenant-provider-configs.js";
+export { tenantApplications } from "./tenant-applications.js";
 export { tenantToolDefinitions } from "./tenant-tool-definitions.js";
 export { globalToolDefinitions } from "./global-tool-definitions.js";

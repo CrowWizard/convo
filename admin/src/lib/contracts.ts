@@ -67,6 +67,20 @@ export const authMeSchema = z.object({
 
 export const okSchema = z.object({ ok: z.boolean() });
 
+export const tenantApplicationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  keyPrefix: z.string(),
+  active: z.boolean(),
+  lastUsedAt: z.string().nullable(),
+  createdAt: z.string()
+});
+
+export const tenantApplicationCreateResultSchema = tenantApplicationSchema.extend({ key: z.string() });
+export const tenantApplicationCreateInputSchema = z.object({ name: z.string().min(1).max(100) });
+export type TenantApplication = z.infer<typeof tenantApplicationSchema>;
+export type TenantApplicationCreateInput = z.infer<typeof tenantApplicationCreateInputSchema>;
+
 export const adminAccountSchema = adminAccountMeSchema;
 
 export const adminAccountCreateInputSchema = z.object({

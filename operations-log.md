@@ -24,3 +24,23 @@
 - 2026-07-21：执行 `npm run build`，通过。
 - 2026-07-21：修复顶部 session 仅显示后 8 位的问题，展开历史会话时显示完整会话 ID；进一步加深展开态 Header 背景并增加轻阴影。
 - 2026-07-21：执行 `npm run build`，通过。
+- 2026-07-28：新增租户应用管理、一次性 API Key 生成与复制，以及基于 Key 的会话查询和发消息接口。
+- 2026-07-28：执行 `pnpm build && pnpm --dir admin typecheck`，通过。
+- 2026-07-28：执行 `pnpm test:run && pnpm --dir admin test:run && git diff --check`，244 个后端测试和 1 个前端测试通过。
+- 2026-07-28：修复应用 API Key 复制，增加非安全上下文的兼容复制回退；应用支持永久删除。
+- 2026-07-28：执行 `pnpm build && pnpm --dir admin typecheck && pnpm test:run && pnpm --dir admin test:run && git diff --check`，245 个测试通过。
+- 2026-07-28：新增 `openapi.yaml`，定义租户应用会话查询与发消息接口的 OpenAPI 3.0.3 文档。
+- 2026-07-28：租户应用 API 鉴权切换为 `Authorization: Bearer <API Key>`，并同步 OpenAPI 文档。
+- 2026-07-28：执行 `pnpm build && pnpm test:run && git diff --check`，244 个测试通过。
+- 2026-07-28：核查运行中的 API、Vite 代理与数据库应用记录，确认提供的 API Key 未匹配任何有效应用，故返回 `unauthorized`。
+- 2026-07-28：为应用 API 鉴权新增脱敏诊断日志，记录认证头形态、Key 前缀、长度和哈希前缀，不记录完整密钥。
+- 2026-07-28：重启本地 API 并复现请求；日志确认收到的 Key 前缀为 `conv_D2JEpWsb`、长度 48、哈希前缀 `4c2d750e8b4b`，未匹配有效应用记录。
+- 2026-07-28：执行 `pnpm build && pnpm test:run && git diff --check`，244 个测试通过。
+- 2026-07-28：创建临时有效应用 Key 验证 Bearer 鉴权，`GET /api/apps/conversations` 返回 HTTP 200 及 tenant-3 会话列表；验证后已删除临时应用记录。
+- 2026-07-28：应用会话列表同步后台会话页规则，过滤 `admin-test` 试聊会话；OpenAPI 文档已标注该行为。
+- 2026-07-28：执行 `pnpm build && pnpm test:run && git diff --check`，244 个测试通过。
+- 2026-07-28：纠正应用会话发消息语义，改为通过会话绑定渠道异步主动向客户发送，不再触发 AI、Flow 或自动回复。
+- 2026-07-28：执行 `pnpm build && pnpm test:run && git diff --check`，244 个测试通过。
+- 2026-07-28：修复 OpenAPI YAML 未引号包裹 `Authorization: Bearer` 描述导致的语法错误；本地 YAML 解析通过。
+- 2026-07-29：应用接口会话列表限制为最近 20 条；会话消息列表限制为最新 20 条并按创建时间正序返回。
+- 2026-07-29：在 `PLAN.md` 增加通用指代与商品属性引用实施计划，包含 Referent Registry、商品属性语义、受控 LLM、分阶段实施与测试策略。

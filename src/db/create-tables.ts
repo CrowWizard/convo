@@ -77,6 +77,20 @@ async function createTables() {
         PRIMARY KEY (tenant_id, channel)
       );
 
+      CREATE TABLE IF NOT EXISTS tenant_applications (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id TEXT NOT NULL REFERENCES tenants(id),
+        name TEXT NOT NULL,
+        key_hash TEXT NOT NULL UNIQUE,
+        key_prefix TEXT NOT NULL,
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        last_used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS tenant_applications_tenant_id_idx ON tenant_applications(tenant_id);
+
       CREATE TABLE IF NOT EXISTS users (
         id TEXT NOT NULL,
         tenant_id TEXT NOT NULL,

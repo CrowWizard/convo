@@ -38,7 +38,8 @@ import {
   type ChannelConfig, type ChannelSaveInput, type ChannelSecretRevealInput, type FeishuWsStatus,
   type FeishuWsVerifyInput, type FeishuWsVerifyResult, type FeishuSendTestInput,
   type HealthStatus, type Overview, type AuthMe, type LoginInput, type AdminAccountCreateInput,
-  type AdminAccountUpdateInput
+  type AdminAccountUpdateInput, type TenantApplication, type TenantApplicationCreateInput,
+  tenantApplicationSchema, tenantApplicationCreateInputSchema, tenantApplicationCreateResultSchema
 } from "./contracts";
 import { z } from "zod";
 
@@ -143,6 +144,14 @@ export const adminEndpoints = {
     api.get(withTenant("/tenant-test/conversations", tenantId), optionalArray(z.array(conversationSummarySchema)), signal),
   deleteTenantTestConversation: (conversationId: string, tenantId?: string) =>
     api.del(withTenant(`/tenant-test/conversations/${encodeURIComponent(conversationId)}`, tenantId), okSchema),
+
+  /* applications */
+  listTenantApplications: (tenantId?: string, signal?: AbortSignal): Promise<TenantApplication[]> =>
+    api.get(withTenant("/applications", tenantId), optionalArray(z.array(tenantApplicationSchema)), signal),
+  createTenantApplication: (input: TenantApplicationCreateInput, tenantId?: string) =>
+    api.post(withTenant("/applications", tenantId), tenantApplicationCreateResultSchema, tenantApplicationCreateInputSchema.parse(input)),
+  deleteTenantApplication: (id: string, tenantId?: string) =>
+    api.del(withTenant(`/applications/${encodeURIComponent(id)}`, tenantId), okSchema),
 
   /* conversations (read-only minimal replay) */
   listConversations: (tenantId: string | undefined, signal?: AbortSignal) => {
