@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { InMemoryTenantConfigStore } from "../src/tenant/tenant-config-store.js";
 import { InMemoryConversationEventStore } from "../src/storage/postgres/conversation-event-store.js";
@@ -35,6 +35,164 @@ describe("Runtime pipeline boundaries", () => {
 
     expect(context.session.id).toBe(incoming.sessionId);
     expect(context.temp.userSignal?.signals).toEqual(expect.arrayContaining(["price_objection"]));
+  });
+
+  it("does not query dialogue without a valid conversation id", async () => {
+    const events = new InMemoryConversationEventStore();
+    const listRecentDialogue = vi.spyOn(events, "listRecentDialogue");
+    const context = await new ContextBuilder({
+      sessions: new InMemorySessionStore(),
+      users: new InMemoryUserStore(),
+      events
+    }).build(message("首次咨询"));
+
+    expect(listRecentDialogue).not.toHaveBeenCalled();
+    expect(context.temp.customerChatContext).toMatchObject({ history: [], historyStatus: "empty" });
+  });
+
+  it("keeps in-memory dialogue filtering, limit and ordering consistent", async () => {
+    const events = new InMemoryConversationEventStore();
+    const conversationId = "55555555-5555-4555-8555-555555555555";
+    await recordTestEvent(events, "tenant-1", conversationId, "message_received", { message: "第一条" });
+    await recordTestEvent(events, "tenant-1", conversationId, "policy_decided", { message: "非对话事件" });
+    await recordTestEvent(events, "tenant-2", conversationId, "reply_sent", { reply: "跨租户" });
+    await recordTestEvent(events, "tenant-1", "66666666-6666-4666-8666-666666666666", "reply_sent", {
+      reply: "跨会话"
+    });
+    await recordTestEvent(events, "tenant-1", conversationId, "reply_sent", { reply: "第二条" });
+    await recordTestEvent(events, "tenant-1", conversationId, "message_received", { message: "第三条" });
+
+    await expect(events.listRecentDialogue({ tenantId: "tenant-1", conversationId, limit: 2 })).resolves.toEqual([
+      expect.objectContaining({ role: "assistant", content: "第二条" }),
+      expect.objectContaining({ role: "user", content: "第三条" })
+    ]);
+  });
+
+  it("loads only matching dialogue and builds a safe customer chat state", async () => {
+    const conversationId = "11111111-1111-4111-8111-111111111111";
+    const incoming = message("继续说", { tenantId: "tenant-1", sessionId: "session-with-history" });
+    const sessions = new InMemorySessionStore();
+    const session = createSessionState(incoming);
+    session.metadata.conversationId = conversationId;
+    session.slots = {
+      service_need: "灭鼠",
+      service_address: "敏感地址",
+      email: "secret@example.com",
+      count: 2,
+      nested: { secret: true }
+    };
+    session.activeFlow = {
+      flowName: "service_quote",
+      currentState: "collect_need",
+      slots: { contact_info: "13800000000", urgent: true },
+      completed: false
+    };
+    session.referenceState!.entities = [
+      referenceEntity("service", "商铺灭鼠", "low"),
+      referenceEntity("order", "订单 A001", "medium"),
+      referenceEntity("contact", "13800000000", "high")
+    ];
+    await sessions.saveSession(session);
+    const events = new InMemoryConversationEventStore();
+    await recordTestEvent(events, "tenant-1", conversationId, "message_received", { message: "上一问" });
+    await recordTestEvent(events, "tenant-1", conversationId, "policy_decided", { message: "不可见" });
+    await recordTestEvent(events, "tenant-1", conversationId, "reply_sent", { reply: "上一答" });
+    await recordTestEvent(events, "tenant-2", conversationId, "message_received", { message: "跨租户" });
+    await recordTestEvent(events, "tenant-1", "22222222-2222-4222-8222-222222222222", "reply_sent", {
+      reply: "跨会话"
+    });
+    await recordTestEvent(events, "tenant-1", conversationId, "message_received", { message: "" });
+
+    const context = await new ContextBuilder({ sessions, users: new InMemoryUserStore(), events }).build(incoming);
+
+    expect(context.temp.customerChatContext).toEqual({
+      history: [
+        { role: "user", content: "上一问" },
+        { role: "assistant", content: "上一答" }
+      ],
+      state: {
+        activeFlow: { flowName: "service_quote", currentState: "collect_need" },
+        slots: { service_need: "灭鼠", count: 2, urgent: true },
+        references: [
+          { kind: "service", display: "商铺灭鼠" },
+          { kind: "order", display: "订单 A001" }
+        ],
+        userSignal: {
+          signals: ["slot_answer"],
+          userMood: "neutral",
+          isInterruptingActiveFlow: false,
+          isAnsweringActiveSlot: true
+        }
+      },
+      historyStatus: "available"
+    });
+  });
+
+  it("omits flow-declared high sensitivity slots from chat context", async () => {
+    const incoming = message("继续", { sessionId: "dynamic-sensitive" });
+    const sessions = new InMemorySessionStore();
+    const session = createSessionState(incoming);
+    session.slots = { customer_mobile: "13800000000", quantity: 3 };
+    await sessions.saveSession(session);
+    const flows = new FlowRegistry([{
+      name: "sensitive_flow",
+      intent: "sensitive_flow",
+      initial_state: "collect",
+      states: {
+        collect: { slot: "customer_mobile", slotPolicy: { sensitivity: "high" }, terminal: false }
+      }
+    }]);
+
+    const context = await new ContextBuilder({
+      sessions,
+      users: new InMemoryUserStore(),
+      flows
+    }).build(incoming);
+
+    expect(context.temp.customerChatContext?.state?.slots).toEqual({ quantity: 3 });
+  });
+
+  it("keeps the newest history within item and total character budgets", async () => {
+    const conversationId = "33333333-3333-4333-8333-333333333333";
+    const incoming = message("本轮", { sessionId: "budget-session" });
+    const sessions = new InMemorySessionStore();
+    const session = createSessionState(incoming);
+    session.metadata.conversationId = conversationId;
+    await sessions.saveSession(session);
+    const events = new InMemoryConversationEventStore();
+
+    for (let index = 0; index < 14; index += 1) {
+      await recordTestEvent(events, "tenant-1", conversationId, "message_received", {
+        message: `${String(index).padStart(2, "0")}:${"x".repeat(1_300)}\r\n`
+      });
+    }
+
+    const context = await new ContextBuilder({ sessions, users: new InMemoryUserStore(), events }).build(incoming);
+    const history = context.temp.customerChatContext?.history ?? [];
+
+    expect(history).toHaveLength(6);
+    expect(history.every((item) => item.content.length === 1_200)).toBe(true);
+    expect(history.map((item) => item.content.slice(0, 2))).toEqual(["08", "09", "10", "11", "12", "13"]);
+    expect(history.reduce((total, item) => total + item.content.length, 0)).toBe(7_200);
+  });
+
+  it("degrades when dialogue loading fails without exposing query details", async () => {
+    const conversationId = "44444444-4444-4444-8444-444444444444";
+    const incoming = message("继续", { sessionId: "failed-history" });
+    const sessions = new InMemorySessionStore();
+    const session = createSessionState(incoming);
+    session.metadata.conversationId = conversationId;
+    await sessions.saveSession(session);
+    const events = new InMemoryConversationEventStore();
+    vi.spyOn(events, "listRecentDialogue").mockRejectedValue(new Error("包含数据库参数和消息正文"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const context = await new ContextBuilder({ sessions, users: new InMemoryUserStore(), events }).build(incoming);
+
+    expect(context.temp.customerChatContext).toMatchObject({ history: [], historyStatus: "unavailable" });
+    expect(errorLog).toHaveBeenCalledWith("[ContextBuilder] 历史读取失败，已降级:", "Error");
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain("数据库参数");
+    errorLog.mockRestore();
   });
 
   it("rejects inactive tenants before creating session state", async () => {
@@ -238,3 +396,31 @@ describe("Runtime pipeline boundaries", () => {
     });
   });
 });
+
+function referenceEntity(
+  kind: "service" | "order" | "contact",
+  display: string,
+  sensitivity: "low" | "medium" | "high"
+) {
+  return {
+    id: `${kind}-${sensitivity}`,
+    kind,
+    stableKey: `internal-${display}`,
+    display,
+    attributes: { internal: true },
+    source: { origin: "user" as const },
+    sensitivity,
+    createdAt: "2026-08-13T00:00:00.000Z",
+    lastMentionedAt: "2026-08-13T00:00:00.000Z"
+  };
+}
+
+async function recordTestEvent(
+  events: InMemoryConversationEventStore,
+  tenantId: string,
+  conversationId: string,
+  type: Parameters<InMemoryConversationEventStore["record"]>[0]["type"],
+  payload: Record<string, unknown>
+): Promise<void> {
+  await events.record({ tenantId, conversationId, userId: "user-1", sessionId: "session-1", type, payload });
+}

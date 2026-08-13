@@ -69,6 +69,8 @@ export class RuntimeService {
     this.contextBuilder = new ContextBuilder({
       sessions: dependencies.sessions,
       users: dependencies.users,
+      events: dependencies.events,
+      flows: dependencies.flows,
       tenantRuntime: dependencies.tenantRuntime
     });
     this.eventRecorder = new EventRecorder({ events: dependencies.events });

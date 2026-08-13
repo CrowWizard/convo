@@ -7,6 +7,7 @@ import type { AppDatabase } from "../db/drizzle.js";
 import { conversationEvents, conversations, tenantApplications } from "../db/schema/index.js";
 import type { OutboundMessageQueue } from "../queue/message-queue.js";
 import { channelTypeSchema } from "../types/channel.js";
+import { messageContentFromEvent } from "../storage/postgres/conversation-event-store.js";
 
 const sendMessageInputSchema = z.object({ message: z.string().min(1).max(2_000) }).strict();
 
@@ -48,7 +49,7 @@ export async function registerApplicationApiRoutes(
     return rows.reverse().map((row) => ({
       id: row.id,
       role: row.type === "message_received" ? "user" : "assistant",
-      content: messageContent(row.payload, row.type),
+      content: messageContentFromEvent(row.payload, row.type),
       createdAt: row.createdAt.toISOString()
     }));
   });
@@ -177,9 +178,4 @@ function readRecord(value: unknown): Record<string, unknown> | undefined {
 
 function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
-function messageContent(payload: Record<string, unknown>, type: string): string {
-  const value = type === "message_received" ? payload.message : payload.reply;
-  return typeof value === "string" ? value : "";
 }

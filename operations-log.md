@@ -56,3 +56,11 @@
 - 2026-08-13：审查当前版本全部源码、测试、SubAgent 与计划文件，确认 GitHub `origin/main` 未领先且未发现真实密钥或异常大文件。
 - 2026-08-13：为 Alibaba Chat Analysis 脚本增加局部 CommonJS 包边界，并将外部宿主 `prompt/cgs_prompt.md` 调整为可选跨仓库契约，避免根 ESM 配置和缺失宿主资产阻断本仓库验证。
 - 2026-08-13：执行 `pnpm build`、`pnpm test:run`、三组 Chat Analysis Node tests 与 `git diff --check`；主项目 249 项、SubAgent 110 项测试通过。
+- 2026-08-13：实施自由售前回复上下文补强，仅为 `CustomerChatProvider` 注入同租户同会话的近期对话与安全状态摘要；
+  Flow、Tool、Policy 和 CommercialEvidence 决策链保持不变。
+- 2026-08-13：扩展 PostgreSQL 与 in-memory 会话事件读取契约，统一消息内容提取；历史按最多 12 条、单条 1200 字符、
+  总计 8000 字符裁剪，读取失败可脱敏降级。
+- 2026-08-13：新增上下文边界与 Provider HTTP 请求测试；执行聚焦测试，3 个测试文件共 26 项测试通过。
+- 2026-08-13：执行 `pnpm build`、`pnpm test:run` 和 `git diff --check`；构建通过，27 个测试文件共 256 项测试通过，差异检查通过。
+- 2026-08-13：QA 复核发现租户 Flow 动态 `slotPolicy.sensitivity=high` 未纳入自由回复状态摘要过滤；已接入 FlowRegistry 敏感字段集合并新增回归测试。
+- 2026-08-13：执行上下文定向测试、`pnpm build` 和 `git diff --check`；27 项定向测试、构建和差异检查通过。

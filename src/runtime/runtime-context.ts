@@ -5,6 +5,22 @@ import type { UserSignalDetection } from "../policy/signals/user-signal.js";
 import type { IncomingMessage } from "../types/message.js";
 import { createReferenceState, referenceStateSchema, type ReferenceState } from "../reference/reference-types.js";
 
+export type CustomerChatContext = {
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  state?: {
+    activeFlow?: { flowName: string; currentState: string };
+    slots?: Record<string, string | number | boolean>;
+    references?: Array<{ kind: string; display: string }>;
+    userSignal?: {
+      signals: string[];
+      userMood?: string;
+      isInterruptingActiveFlow: boolean;
+      isAnsweringActiveSlot: boolean;
+    };
+  };
+  historyStatus: "available" | "empty" | "unavailable";
+};
+
 export type TempState = {
   turnId?: string;
   toolResults: Record<string, unknown>;
@@ -14,6 +30,7 @@ export type TempState = {
   commercialAttempted?: boolean;
   toolAttempted?: boolean;
   userSignal?: UserSignalDetection;
+  customerChatContext?: CustomerChatContext;
   policyStateUpdateFlags?: {
     priceRequestCountIncremented?: boolean;
   };
