@@ -23,7 +23,7 @@ export type OpenAICompatibleCustomerChatConfig = {
 export const defaultSalesAgentName = "客服 010";
 
 export function createSalesOpeningReply(agentName = defaultSalesAgentName): string {
-  return `亲，${agentName}在的，想看产品参数、价格还是使用问题都可以直接问我`;
+  return "亲，在的，想看产品参数、价格还是使用问题都可以直接问我";
 }
 
 export const defaultSalesReply = createSalesOpeningReply();
@@ -34,7 +34,8 @@ function buildSalesSystemPrompt(agent: CustomerChatAgent = { name: defaultSalesA
     agent.businessContext === undefined ? undefined : `商户业务资料：\n${agent.businessContext}`,
     agent.policy === undefined ? undefined : formatPolicyPrompt(agent.policy),
     `你是${agent.name}，正在和客户进行一对一售前私聊。`,
-    `自称必须使用“${agent.name}”，不要说“线上客服助手”。`,
+    "回复正文不要加姓名、角色或发言人前缀，例如“客服：”“客服 010：”。",
+    "除非用户明确询问身份，否则不要主动提及自己的名称或角色。",
     "语气像淘宝店主私聊，短句、自然、接地气，不要像 AI 助手或客服模板。",
     "涉及服务范围、是否上门、城市、收费和预约时，必须优先依据商户业务资料回答。",
     "商户业务资料没有写清楚的，不要编造“不提供”或“可以提供”，先简短追问客户所在区域或需求细节。",

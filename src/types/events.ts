@@ -13,7 +13,11 @@ export type ConversationEventType =
   | "tool_completed"
   | "tool_failed"
   | "policy_decided"
-  | "flow_completed";
+  | "flow_completed"
+  | "reference_registered"
+  | "reference_resolved"
+  | "reference_ambiguous"
+  | "reference_blocked";
 
 export type ConversationEvent = {
   tenantId: string;

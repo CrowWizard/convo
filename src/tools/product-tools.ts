@@ -245,9 +245,15 @@ function formatProductSummary(p: ProductEntry): Record<string, unknown> {
     price: p.price,
     stock: p.stock,
     description: p.description,
+    referenceAttributes: pickReferenceAttributes(p.attributes),
     facts,
     skuDetails,
   };
+}
+
+function pickReferenceAttributes(attributes: Record<string, unknown>): Record<string, unknown> {
+  const supported = ["material", "color", "size", "width", "weight", "capacity"];
+  return Object.fromEntries(supported.flatMap((key) => attributes[key] === undefined ? [] : [[key, attributes[key]]]));
 }
 
 const defaultTemplate = "{{index}}. {{name}}\n规格：{{spec}}\n价格：{{price}}\n库存：{{stock}}{{#description}}\n说明：{{description}}{{/description}}{{#factsText}}\n可回复信息：{{factsText}}{{/factsText}}{{#skuText}}\n可售 SKU：{{skuText}}{{/skuText}}";

@@ -333,11 +333,8 @@ export class DefaultAgentRuntime implements AgentRuntime {
   }
 
   private smalltalkReply(context: RuntimeContext, policy: PolicyDecision): string {
-    const hasConversationContext = context.session.activeFlow !== undefined ||
-      context.session.flowStack.length > 0 ||
-      context.session.policyState.handoff !== undefined;
-    if (!hasConversationContext) return "您好，我在的，请问有什么可以帮您？";
-    return policy.action === "smalltalk_then_resume" ? "我在的，前面那件事可以继续帮您看。" : "我在的。";
+    if (policy.action === "smalltalk_then_resume") return "您好，我在的，请问有什么可以帮您？";
+    return "我在的。";
   }
 
   private policyFallbackReply(policy: PolicyDecision | undefined): string | undefined {

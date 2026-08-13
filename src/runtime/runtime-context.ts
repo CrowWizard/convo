@@ -3,6 +3,7 @@ import type { FlowRuntimeState, FlowSnapshot } from "../flow/flow-types.js";
 import type { CommercialEvidence, CommercialResolution } from "../policy/evidence/commercial-evidence.js";
 import type { UserSignalDetection } from "../policy/signals/user-signal.js";
 import type { IncomingMessage } from "../types/message.js";
+import { createReferenceState, referenceStateSchema, type ReferenceState } from "../reference/reference-types.js";
 
 export type TempState = {
   turnId?: string;
@@ -53,6 +54,7 @@ export const sessionStateSchema = z.object({
   flowStates: z.record(flowRuntimeStateSchema).default({}),
   flowStack: z.array(flowSnapshotSchema).default([]),
   slots: z.record(z.unknown()).default({}),
+  referenceState: referenceStateSchema.optional(),
   policyState: z.record(z.unknown()).default({}),
   metadata: z.record(z.unknown()).default({})
 });
@@ -62,7 +64,7 @@ export type SessionState = z.infer<typeof sessionStateSchema>;
 export type RuntimeContext = {
   message: IncomingMessage;
   temp: TempState;
-  session: SessionState;
+  session: SessionState & { referenceState: ReferenceState };
   user: UserState;
   tenant: TenantState;
 };
@@ -76,6 +78,7 @@ export function createSessionState(message: IncomingMessage): SessionState {
     flowStates: {},
     flowStack: [],
     slots: {},
+    referenceState: createReferenceState(),
     policyState: {},
     metadata: publicSessionMetadata(message.metadata)
   };
@@ -92,9 +95,10 @@ export function createRuntimeContext(
   user: UserState,
   tenant: TenantState = { id: message.tenantId, settings: {} }
 ): RuntimeContext {
+  if (session.referenceState === undefined) session.referenceState = createReferenceState();
   return {
     message,
-    session,
+    session: session as SessionState & { referenceState: ReferenceState },
     user,
     tenant,
     temp: {

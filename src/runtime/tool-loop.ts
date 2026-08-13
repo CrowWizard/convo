@@ -13,6 +13,7 @@ import { ResponseRenderer } from "./response-renderer.js";
 import type { RuntimeContext } from "./runtime-context.js";
 import { StateTracker, type StateToolResultUpdate } from "./state-tracker.js";
 import type { ToolReplyDecision } from "./tool-reply-decision.js";
+import { ReferenceRegistrar } from "../reference/reference-registrar.js";
 
 const SAFE_TOOL_FALLBACK_REPLY = "这个操作暂时无法处理，我先记录下来，稍后让同事帮您确认。";
 
@@ -36,6 +37,7 @@ export type ToolLoopDependencies = {
 };
 
 export class ToolLoop {
+  private readonly referenceRegistrar = new ReferenceRegistrar();
   public constructor(private readonly dependencies: ToolLoopDependencies) {}
 
   public async runActiveFlow(flow: FlowDefinition, context: RuntimeContext): Promise<string> {
@@ -116,8 +118,9 @@ export class ToolLoop {
 
     await this.dependencies.eventRecorder.record(context, "tool_completed", { toolCallId, toolName: result.toolName, result: toolResult });
     await this.dependencies.eventRecorder.recordStateUpdate(context, this.applyToolResultState(context, result.toolName, toolResult));
+    const decoratedResult = this.decorateToolResult(result.toolName, toolResult);
     const replyDecision = result.policy?.commercialClaim === undefined
-      ? this.dependencies.responseRenderer.checkToolResultForReply(this.decorateToolResult(result.toolName, toolResult))
+      ? this.dependencies.responseRenderer.checkToolResultForReply(decoratedResult)
       : await this.checkCommercialToolResultForReply(result.policy.commercialClaim, result.policy.subjectKeySlot, context);
     await this.dependencies.recordToolPolicyDecision(
       context,
@@ -127,6 +130,7 @@ export class ToolLoop {
       replyDecision.legacyToolReplyUsed,
       replyDecision.legacyToolReplySource
     );
+    await this.registerReferences(context, result.toolName, toolResult, replyDecision.usedToolReply);
 
     if (replyDecision.action !== "handoff_to_human") {
       if (result.nextState !== undefined) {
@@ -150,6 +154,23 @@ export class ToolLoop {
       ? "目前暂时没有可介绍的商品。"
       : `目前有以下商品：\n\n${lines.join("\n\n")}\n\n您对哪一款比较感兴趣？${record.hasMore === true ? "\n\n还有其他商品，我也可以继续为您介绍。" : ""}`;
     return { ...record, reply };
+  }
+
+  private async registerReferences(context: RuntimeContext, toolName: string, result: unknown, presented: boolean): Promise<void> {
+    const products = this.referenceRegistrar.registerProducts(
+      context,
+      result,
+      toolName,
+      presented && (toolName === "listActiveProducts" || toolName === "searchProducts")
+    );
+    const detail = toolName === "getProductById" ? this.referenceRegistrar.focusProductDetail(context, result, toolName) : undefined;
+    for (const entity of [...products, ...(detail === undefined ? [] : [detail])]) {
+      await this.dependencies.eventRecorder.record(context, "reference_registered", {
+        entityId: entity.id,
+        kind: entity.kind,
+        toolName
+      });
+    }
   }
 
   private applyToolResultState(context: RuntimeContext, toolName: string, toolResult: unknown): StateToolResultUpdate {

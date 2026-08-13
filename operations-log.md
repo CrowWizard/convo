@@ -43,4 +43,16 @@
 - 2026-07-28：执行 `pnpm build && pnpm test:run && git diff --check`，244 个测试通过。
 - 2026-07-28：修复 OpenAPI YAML 未引号包裹 `Authorization: Bearer` 描述导致的语法错误；本地 YAML 解析通过。
 - 2026-07-29：应用接口会话列表限制为最近 20 条；会话消息列表限制为最新 20 条并按创建时间正序返回。
+- 2026-07-30：将通用指代与商品属性引用计划迁移至 `.kilo/plans/20260730-universal-reference-and-product-attribute-plan.md`，根目录 `PLAN.md` 恢复为管理后台计划。
 - 2026-07-29：在 `PLAN.md` 增加通用指代与商品属性引用实施计划，包含 Referent Registry、商品属性语义、受控 LLM、分阶段实施与测试策略。
+- 2026-07-30：实现会话级 Referent Registry，新增实体、展示批次、焦点、容量淘汰、商品属性规范与敏感引用策略。
+- 2026-07-30：Runtime 在显式 slot 提取后解析引用；目录工具完成且实际回复时登记商品展示批次，商品详情查询建立焦点，并记录引用注册、消解、歧义和拦截事件。
+- 2026-07-30：新增序号、属性、焦点和歧义引用测试，并扩展 Redis Session round-trip 覆盖 `referenceState`。
+- 2026-07-30：执行 `pnpm build`、`pnpm test:run` 和 `git diff --check`；构建通过，26 个测试文件、249 项测试通过，差异检查通过。
+- 2026-07-30：修复客户聊天模型将内部 Agent 名称作为回复前缀的问题；默认问候不再包含名称，系统提示明确禁止输出角色标签，仅在用户询问身份时说明名称。
+- 2026-07-30：执行 `pnpm vitest run test/intent-routing.test.ts test/conversation-skills.test.ts && pnpm build && git diff --check`，38 项定向测试、构建和差异检查均通过。
+- 2026-07-30：修复小聊重定向在存在中断 Flow 时错误暗示“前面那件事”的问题；问候统一使用中性话术，不向客户暴露内部会话状态。
+- 2026-07-30：执行 `pnpm vitest run test/agent-runtime.test.ts test/conversation-skills.test.ts test/intent-routing.test.ts && pnpm build && git diff --check`，50 项定向测试、构建和差异检查均通过。
+- 2026-08-13：审查当前版本全部源码、测试、SubAgent 与计划文件，确认 GitHub `origin/main` 未领先且未发现真实密钥或异常大文件。
+- 2026-08-13：为 Alibaba Chat Analysis 脚本增加局部 CommonJS 包边界，并将外部宿主 `prompt/cgs_prompt.md` 调整为可选跨仓库契约，避免根 ESM 配置和缺失宿主资产阻断本仓库验证。
+- 2026-08-13：执行 `pnpm build`、`pnpm test:run`、三组 Chat Analysis Node tests 与 `git diff --check`；主项目 249 项、SubAgent 110 项测试通过。

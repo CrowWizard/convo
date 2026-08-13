@@ -24,6 +24,8 @@ import { ResponseRenderer, type DialoguePolicy } from "./response-renderer.js";
 import { EventRecorder } from "./event-recorder.js";
 import { ActionExecutor } from "./action-executor.js";
 import { ToolLoop } from "./tool-loop.js";
+import { ReferenceRegistrar } from "../reference/reference-registrar.js";
+import { ReferenceResolver } from "../reference/reference-resolver.js";
 
 export { TenantNotActiveError } from "./runtime-errors.js";
 
@@ -54,6 +56,8 @@ export class RuntimeService {
   private readonly actionExecutor: ActionExecutor;
   private readonly toolLoop: ToolLoop;
   private readonly responseRenderer = new ResponseRenderer({ safeToolFallbackReply: SAFE_TOOL_FALLBACK_REPLY });
+  private readonly referenceRegistrar = new ReferenceRegistrar();
+  private readonly referenceResolver = new ReferenceResolver();
 
   public constructor(private readonly dependencies: RuntimeServiceDependencies) {
     this.toolPolicy = dependencies.toolPolicy ?? new DefaultToolPolicy(dependencies.tools);
@@ -142,6 +146,7 @@ export class RuntimeService {
     const policy = await this.resolveDialoguePolicy(context);
     const stateUpdate = await this.stateTracker.update(context, policy);
     await this.eventRecorder.recordStateUpdate(context, stateUpdate);
+    await this.resolveReferences(context);
     const collectedLastName = stateUpdate.collectedLastName;
 
     if (stateUpdate.customerLastNameCollected && stateUpdate.onlyCustomerLastName && collectedLastName !== undefined) {
@@ -373,8 +378,34 @@ export class RuntimeService {
         currentState: snapshot.currentState
       })),
       slots: context.session.slots,
+      referenceState: context.session.referenceState,
       toolResults: context.temp.toolResults
     };
+  }
+
+  private async resolveReferences(context: RuntimeContext): Promise<void> {
+    const registered = this.referenceRegistrar.registerSlots(context);
+    for (const entity of registered) {
+      await this.eventRecorder.record(context, "reference_registered", { entityId: entity.id, kind: entity.kind, source: entity.source.origin });
+    }
+    const resolution = this.referenceResolver.resolve(context);
+    if (resolution.status === "resolved" && resolution.entity !== undefined && resolution.slotName !== undefined) {
+      const value = resolution.entity.stableKey;
+      if (value === undefined) return;
+      context.session.slots[resolution.slotName] = value;
+      if (context.session.activeFlow !== undefined) context.session.activeFlow.slots[resolution.slotName] = value;
+      await this.eventRecorder.record(context, "reference_resolved", {
+        entityId: resolution.entity.id,
+        kind: resolution.entity.kind,
+        slotName: resolution.slotName
+      });
+      return;
+    }
+    if (resolution.status === "ambiguous" || resolution.status === "blocked") {
+      await this.eventRecorder.record(context, resolution.status === "ambiguous" ? "reference_ambiguous" : "reference_blocked", {
+        reason: resolution.reason
+      });
+    }
   }
 }
 

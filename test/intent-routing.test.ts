@@ -99,7 +99,7 @@ describe("intent routing", () => {
     const { runtime } = await createTestRuntime();
     const reply = await runtime.handleMessage(message("随便聊聊"));
 
-    expect(reply.reply).toBe("亲，客服 010在的，想看产品参数、价格还是使用问题都可以直接问我");
+    expect(reply.reply).toBe("亲，在的，想看产品参数、价格还是使用问题都可以直接问我");
   });
 });
 

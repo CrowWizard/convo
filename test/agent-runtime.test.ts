@@ -272,7 +272,7 @@ describe("DefaultAgentRuntime", () => {
     const context = createRuntimeContext(incoming, session, { id: "user-1", tenantId: "tenant-1", profile: {} });
 
     await expect(agent.decide(context)).resolves.toEqual({
-      decisions: [{ type: "reply", reply: "亲，客服 011在的，想看产品参数、价格还是使用问题都可以直接问我" }]
+      decisions: [{ type: "reply", reply: "亲，在的，想看产品参数、价格还是使用问题都可以直接问我" }]
     });
   });
 
