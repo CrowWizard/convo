@@ -42,6 +42,7 @@ export function actionFromAgentDecision(decision: AgentDecision | undefined): Co
       return "answer_directly";
     case "start_flow":
     case "continue_flow":
+    case "skip_slot":
     case "resume_flow":
     case "update_slots":
       return "continue_flow";

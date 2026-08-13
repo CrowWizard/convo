@@ -130,7 +130,10 @@ export class StateTracker {
       const state = skillState(context, "trustBuilding");
       state.lastAction = decision.action;
       state.lastUsedAt = now;
-      state.lifecycle = nextUsedLifecycleState(readLifecycleState(context, "trustBuilding"), now);
+      const previous = readLifecycleState(context, "trustBuilding");
+      state.lifecycle = decision.action === "provide_verified_evidence" || decision.action === "state_evidence_unavailable"
+        ? nextExitedLifecycleState(previous, now)
+        : nextUsedLifecycleState(previous, now);
       changes.push({ path: "session.policyState.skills.trustBuilding.lifecycle", source: "message" });
     }
 
@@ -157,6 +160,33 @@ export class StateTracker {
     changes.push(...this.applyStatePatch(context, decision));
 
     return { changes, slotUpdates: [] };
+  }
+
+  public recordHandoffSupplementalFacts(context: RuntimeContext): StateToolResultUpdate {
+    const handoff = context.session.policyState.handoff;
+    if (!isRecord(handoff) || handoff.status !== "pending") return {changes: [], slotUpdates: []};
+    const mutations = handoffSupplementalFactMutations(context.message.message);
+    if (Object.keys(mutations).length === 0) return {changes: [], slotUpdates: []};
+    const previous = isRecord(handoff.supplementalFacts) ? handoff.supplementalFacts : {};
+    let changed = false;
+    for (const [key, value] of Object.entries(mutations)) {
+      if (value === undefined) {
+        if (key in previous) {
+          delete previous[key];
+          changed = true;
+        }
+      } else if (previous[key] !== value) {
+        previous[key] = value;
+        changed = true;
+      }
+    }
+    if (!changed) return {changes: [], slotUpdates: []};
+    handoff.supplementalFacts = previous;
+    handoff.supplementalFactsUpdatedAt = new Date().toISOString();
+    return {
+      changes: [{path: "session.policyState.handoff.supplementalFacts", source: "message"}],
+      slotUpdates: []
+    };
   }
 
   private applyStatePatch(context: RuntimeContext, decision: PolicyDecision): StateChange[] {
@@ -513,6 +543,44 @@ function skillStateName(skillId: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function handoffSupplementalFactMutations(text: string): Record<string, string | undefined> {
+  const mutations: Record<string, string | undefined> = {};
+  const quantity = lastMentionMutation(text, /(\d+)\s*(?:个|件|套|台|单|份)/g);
+  if (quantity.matched) mutations.quantity = quantity.value;
+  const color = lastMentionMutation(text, /(红色|蓝色|黑色|白色|绿色|黄色|灰色|银色|金色)/g);
+  if (color.matched) mutations.color = color.value;
+  if (/(?:颜色|色号)\s*(?:不要了?|取消|不需要)/.test(text)) mutations.color = undefined;
+  const correction = /(?:规格|型号|尺寸)?\s*[A-Za-z0-9._×x*-]{1,40}\s*(?:改成|改为|调整为)\s*([A-Za-z0-9._×x*-]{1,40})/i
+    .exec(text)?.[1];
+  const specificationMatch = /(?:规格|型号|尺寸)\s*(?:是|为|要)?\s*[:：]?\s*([A-Za-z0-9._×x*-]{1,40})/i.exec(text);
+  if (correction !== undefined) mutations.specification = correction;
+  else if (specificationMatch?.[1] !== undefined) {
+    mutations.specification = mentionNegated(text, specificationMatch.index, specificationMatch[0].length)
+      ? undefined
+      : specificationMatch[1];
+  }
+  if (/(?:规格|型号|尺寸)\s*(?:不要了?|取消|不需要)/.test(text)) mutations.specification = undefined;
+  return mutations;
+}
+
+function lastMentionMutation(text: string, pattern: RegExp): {matched: boolean; value?: string | undefined} {
+  let result: {matched: boolean; value?: string | undefined} = {matched: false};
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    result = mentionNegated(text, index, match[0].length)
+      ? {matched: true, value: undefined}
+      : {matched: true, value: match[1]};
+  }
+  return result;
+}
+
+function mentionNegated(text: string, index: number, length: number): boolean {
+  const prefix = text.slice(Math.max(0, index - 10), index);
+  const suffix = text.slice(index + length, index + length + 6);
+  return /(?:不要|不是(?:要)?|别用|不选|取消)\s*$/.test(prefix) ||
+    /^\s*(?:不要了?|取消|不需要|不是)/.test(suffix);
 }
 
 function isToolFailureResult(result: unknown): boolean {

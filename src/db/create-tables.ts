@@ -392,6 +392,10 @@ async function createTables() {
       CREATE INDEX IF NOT EXISTS idx_admin_sessions_account_expires ON admin_sessions(account_id, expires_at);
       CREATE INDEX IF NOT EXISTS idx_conversations_tenant_updated ON conversations(tenant_id, updated_at);
       CREATE INDEX IF NOT EXISTS idx_conversation_events_tenant_created ON conversation_events(tenant_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_conversation_events_dialogue_history
+        ON conversation_events(tenant_id, conversation_id, created_at DESC, id DESC)
+        WHERE (type = 'message_received' AND length(btrim(coalesce(payload->>'message', ''))) > 0)
+           OR (type = 'reply_sent' AND length(btrim(coalesce(payload->>'reply', ''))) > 0);
     `);
 
     console.log("数据表创建成功");

@@ -1,4 +1,5 @@
-import { foreignKey, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { foreignKey, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { ConversationEventType } from "../../types/events.js";
 import { conversations } from "./conversations.js";
 import { users } from "./users.js";
@@ -16,5 +17,9 @@ export const conversationEvents = pgTable("conversation_events", {
   foreignKey({
     columns: [table.tenantId, table.userId],
     foreignColumns: [users.tenantId, users.id]
-  })
+  }),
+  index("idx_conversation_events_dialogue_history")
+    .on(table.tenantId, table.conversationId, table.createdAt.desc(), table.id.desc())
+    .where(sql`(${table.type} = 'message_received' AND length(btrim(coalesce(${table.payload}->>'message', ''))) > 0)
+      OR (${table.type} = 'reply_sent' AND length(btrim(coalesce(${table.payload}->>'reply', ''))) > 0)`)
 ]);

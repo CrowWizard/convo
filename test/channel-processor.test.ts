@@ -127,7 +127,7 @@ describe("ChannelMessageProcessor", () => {
     expect(await dedup.isCompleted(normalizedMessage())).toBe(false);
   });
 
-  it("should serialize messages for the same session", async () => {
+  it("should allow different messages in one session to reach Runtime", async () => {
     let active = 0;
     let maxActive = 0;
     const registry = new ChannelRegistry();
@@ -149,7 +149,7 @@ describe("ChannelMessageProcessor", () => {
       processor.process(normalizedMessage({ messageId: "m2", sessionId: "s1" }))
     ]);
 
-    expect(maxActive).toBe(1);
+    expect(maxActive).toBe(2);
   });
 
   it("should not rerun Runtime when outbound send fails after inbound completion", async () => {

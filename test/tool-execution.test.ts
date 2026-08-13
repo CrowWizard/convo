@@ -62,7 +62,7 @@ describe("ToolExecutor", () => {
           runtime: {
             type: "http",
             method: "POST",
-            endpoint: "http://127.0.0.1:5087/{tenantId}/calc",
+            endpoint: "https://93.184.216.34/{tenantId}/calc",
             timeoutMs: 1_000,
             headers: {
               "content-type": "application/json",
@@ -98,13 +98,14 @@ describe("ToolExecutor", () => {
       multiplier: null
     }, context) as Record<string, unknown>;
 
-    expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:5087/tenant-3/calc", expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith("https://93.184.216.34/tenant-3/calc", expect.objectContaining({
       method: "POST",
       headers: expect.objectContaining({
         authorization: "Bearer test-token",
         "content-type": "application/json"
       }),
-      body: JSON.stringify({ type: "area_unit_price", base: 10, unitPrice: 3 })
+      body: JSON.stringify({ type: "area_unit_price", base: 10, unitPrice: 3 }),
+      redirect: "error"
     }));
     expect(result).toMatchObject({ success: true, amount: 30, reply: "预估价格 30 元。" });
     expect(context.temp.toolResults.calculateServicePrice).toBeUndefined();
@@ -122,7 +123,7 @@ describe("ToolExecutor", () => {
           runtime: {
             type: "http",
             method: "POST",
-            endpoint: "http://127.0.0.1:5087/{tenantId}/calc"
+            endpoint: "https://93.184.216.34/{tenantId}/calc"
           }
         }
       })
@@ -159,7 +160,7 @@ describe("ToolExecutor", () => {
           runtime: {
             type: "http",
             method: "POST",
-            endpoint: "http://127.0.0.1:5087/{tenantId}/calc",
+            endpoint: "https://93.184.216.34/{tenantId}/calc",
             bodyMapping: {
               type: "$input.type",
               base: "$input.base",
@@ -205,7 +206,7 @@ describe("ToolExecutor", () => {
           runtime: {
             type: "http",
             method: "POST",
-            endpoint: "http://127.0.0.1:5087/{tenantId}/quote",
+            endpoint: "https://93.184.216.34/{tenantId}/quote",
             evidenceMapping: {
               claim: "customer_quote",
               status: "authoritative",

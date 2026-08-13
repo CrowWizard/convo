@@ -241,6 +241,42 @@ describe("Conversation Skills", () => {
     });
   });
 
+  it("tightens response strategy when conversation rhythm shows fatigue", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    context.session.policyState.rhythm = {
+      botQuestionStreak: 2,
+      botExplanationStreak: 2,
+      userShortReplyStreak: 2,
+      userAvoidanceStreak: 0,
+      frictionScore: 0
+    };
+
+    await expect(skillRuntime().then((runtime) => runtime.decide(context))).resolves.toMatchObject({
+      responseStrategy: {maxQuestions: 0, maxSentences: 1}
+    });
+  });
+
+  it("keeps an exited price skill out until an explicit re-entry signal", async () => {
+    const context = priceContext("listed_price_only", undefined, "product-1");
+    context.session.policyState.skills = {
+      priceNegotiation: {lifecycle: {status: "exited", turnCount: 1, exitedAt: new Date().toISOString()}}
+    };
+    context.message.message = "这个还是太贵了";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+
+    const held = await skillRuntime().then((runtime) => runtime.decide(context));
+    expect(held?.primarySkill).not.toBe("price-negotiation");
+    const heldWithIntent = await skillRuntime().then((runtime) => runtime.decide(context, "negotiate_price"));
+    expect(heldWithIntent?.primarySkill).not.toBe("price-negotiation");
+
+    context.message.message = "再便宜点我现在就下单";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    await expect(skillRuntime().then((runtime) => runtime.decide(context))).resolves.toMatchObject({
+      primarySkill: "price-negotiation"
+    });
+  });
+
   it("exits price lifecycle when user disengages", async () => {
     const context = priceContext("fixed_price", undefined, "product-1");
     context.message.message = "算了，不买了";
@@ -313,6 +349,69 @@ describe("Conversation Skills", () => {
     const decision = await skillRuntime().then((runtime) => runtime.decide(context));
 
     expect(decision).toMatchObject({ action: "provide_verified_evidence", deterministicReply: claim });
+  });
+
+  it("exits trust lifecycle after a factual answer and allows a later new trust question", async () => {
+    const context = trustContext("这个是正品吗", [{
+      id: "authenticity-evidence",
+      category: "authenticity",
+      claim: "商品来源已通过审核",
+      productIds: [],
+      sourceId: "tenant-policy",
+      status: "approved",
+      verifiedAt: new Date().toISOString()
+    }]);
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    const runtime = await skillRuntime();
+    const decision = runtime.decide(context);
+    if (decision === undefined) throw new Error("Expected trust decision");
+    new StateTracker({slots: new SlotManager(), flows: new FlowRegistry(), tenantRuntime: undefined})
+      .applyPolicyDecision(context, decision);
+
+    expect(context.session.policyState.skills).toMatchObject({
+      trustBuilding: {lifecycle: {status: "exited", exitedAt: expect.any(String)}}
+    });
+    context.message.message = "售后靠谱吗";
+    context.temp.userSignal = detectUserSignal(context.message.message);
+    expect(runtime.decide(context)?.primarySkill).toBe("trust-building");
+  });
+
+  it("resumes a suspended trust skill for every supported trust expression", async () => {
+    const context = trustContext("凭什么相信你们", [{
+      id: "trust-evidence",
+      category: "qualification",
+      claim: "已取得服务资质",
+      productIds: [],
+      sourceId: "tenant-policy",
+      status: "approved",
+      verifiedAt: new Date().toISOString()
+    }]);
+    context.session.policyState.skills = {
+      trustBuilding: {lifecycle: {status: "suspended", turnCount: 1, suspendedAt: new Date().toISOString()}}
+    };
+    context.temp.userSignal = detectUserSignal(context.message.message);
+
+    expect(context.temp.userSignal.signals).toContain("trust_question");
+    expect((await skillRuntime()).decide(context)?.primarySkill).toBe("trust-building");
+  });
+
+  it.each(["suspended", "exited"] as const)("resumes %s trust lifecycle from an Intent Adapter match", async (status) => {
+    const context = trustContext("是不是原厂货", [{
+      id: "authenticity-evidence",
+      category: "authenticity",
+      claim: "商品来源已通过审核",
+      productIds: [],
+      sourceId: "tenant-policy",
+      status: "approved",
+      verifiedAt: new Date().toISOString()
+    }]);
+    context.session.policyState.skills = {
+      trustBuilding: {lifecycle: {status, turnCount: 1}}
+    };
+    context.temp.userSignal = detectUserSignal(context.message.message);
+
+    expect(context.temp.userSignal.signals).not.toContain("trust_question");
+    expect((await skillRuntime()).decide(context, "ask_authenticity")?.primarySkill).toBe("trust-building");
   });
 
   it.each([

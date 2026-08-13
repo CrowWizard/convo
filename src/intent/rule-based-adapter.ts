@@ -48,7 +48,7 @@ export class RuleBasedIntentRecognitionAdapter implements IntentRecognitionAdapt
 
     const best = allowedCandidates[0];
     if (best === undefined) return undefined;
-    return { ...best, candidates: allowedCandidates };
+    return { ...best, candidates: allowedCandidates, source: "rule" };
   }
 }
 

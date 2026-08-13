@@ -1,117 +1,92 @@
-import { useEffect, useState } from "react";
-import { useAsync, useMutation } from "@/lib/use-async";
-import { useActiveTenant } from "@/lib/use-tenant";
-import { adminEndpoints, type LlmProviderConfig } from "@/lib/endpoints";
-import { PageHeader, FieldGroup } from "@/components/page";
-import { AsyncBoundary } from "@/components/state-view";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { SecretField } from "@/components/secret-field";
-import { Textarea } from "@/components/ui/input";
-import { TestResultCard } from "@/components/test-result";
-import { Save, PlayCircle } from "lucide-react";
-import type { ProviderTestResult } from "@/lib/contracts";
-
-const defaultConfig = (tenantId: string): LlmProviderConfig => ({
-  tenantId,
-  endpoint: "",
-  model: "",
-  apiKey: undefined,
-  timeoutMs: 10_000,
-  extra: {}
-});
+import {useAsync, useMutation} from "@/lib/use-async";
+import {adminEndpoints} from "@/lib/endpoints";
+import {PageHeader} from "@/components/page";
+import {AsyncBoundary} from "@/components/state-view";
+import {Card, CardContent, CardHeader, CardTitle, CardDescription} from "@/components/ui/card";
+import {Badge} from "@/components/ui/badge";
+import {Button} from "@/components/ui/button";
+import {TestResultCard} from "@/components/test-result";
+import {PlayCircle} from "lucide-react";
+import type {PlatformLlmStatus, ProviderTestResult} from "@/lib/contracts";
 
 export function LlmProviderPage() {
-  const { activeTenantId } = useActiveTenant();
-  const tenantId = activeTenantId ?? "default";
-  const { data, loading, error, reload } = useAsync(() =>
-    adminEndpoints.getLlmProvider(activeTenantId).catch(() => defaultConfig(tenantId)),
-    [tenantId]
-  );
-  const save = useMutation<LlmProviderConfig>();
-  const test = useMutation<ProviderTestResult>();
-  const [config, setConfig] = useState<LlmProviderConfig | undefined>(undefined);
-  const [text, setText] = useState("");
-  const [slots, setSlots] = useState("product_spec");
-
-  useEffect(() => { if (data) setConfig(data); }, [data]);
+  const status = useAsync((signal) => adminEndpoints.getPlatformLlmStatus(signal), []);
 
   return (
     <>
-      <PageHeader title="LLM Slot Provider" description="系统级 HTTP 端点 / 模型 / 超时 / Key 配置与槽位提取试运行。" />
-      <AsyncBoundary loading={loading} error={error} data={config} onRetry={reload}>
-        {(c) => (
-          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <Card>
-              <CardHeader>
-                <CardTitle>Provider 配置</CardTitle>
-                <CardDescription>租户：{c.tenantId}　敏感项不回显明文</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <FieldGroup label="Endpoint" htmlFor="llm-endpoint">
-                    <Input id="llm-endpoint" value={c.endpoint} onChange={(e) => setConfig({ ...c, endpoint: e.target.value })} placeholder="https://api.openai.com/v1/chat/completions" />
-                  </FieldGroup>
-                  <FieldGroup label="Model">
-                    <Input value={c.model} onChange={(e) => setConfig({ ...c, model: e.target.value })} placeholder="gpt-4o-mini" />
-                  </FieldGroup>
-                  <FieldGroup label="API Key" helper="保存后回显为掩码占位">
-                    <SecretField value={c.apiKey ?? ""} placeholder="未配置" onChange={(e) => setConfig({ ...c, apiKey: e.target.value })} />
-                  </FieldGroup>
-                  <FieldGroup label="Timeout (ms)">
-                    <Input type="number" value={c.timeoutMs} onChange={(e) => setConfig({ ...c, timeoutMs: Number(e.target.value) })} />
-                  </FieldGroup>
-                  <div className="md:col-span-2">
-                    <FieldGroup label="Extra (JSON)">
-                      <Textarea
-                        rows={3} className="resize-y font-mono text-xs"
-                        value={JSON.stringify(c.extra, null, 2)}
-                        onChange={(e) => { try { setConfig({ ...c, extra: JSON.parse(e.target.value) }); } catch { /* keep */ } }}
-                      />
-                    </FieldGroup>
-                  </div>
-                </div>
-                <div className="mt-4 flex items-center gap-2">
-                  <Button variant="primary" size="sm" disabled={save.submitting}
-                    onClick={() => { const casted: LlmProviderConfig = { ...c, tenantId }; void save.submit(() => adminEndpoints.putLlmProvider(casted, activeTenantId)); }}>
-                    <Save size={14} /> {save.submitting ? "保存中…" : "保存"}
-                  </Button>
-                  {save.result ? <Badge variant="success">已保存</Badge> : null}
-                  {save.error ? <span className="text-destructive text-xs">{save.error.message}</span> : null}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>试运行槽位提取</CardTitle>
-                <CardDescription>使用当前配置在 dry-run 下提取槽位</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                <FieldGroup label="输入文本">
-                  <Textarea rows={3} className="resize-y" value={text} onChange={(e) => setText(e.target.value)} placeholder="我需要 Claude 的通道" />
-                </FieldGroup>
-                <FieldGroup label="槽位名称（逗号分隔）">
-                  <Input value={slots} onChange={(e) => setSlots(e.target.value)} placeholder="product_spec,quantity_hint" />
-                </FieldGroup>
-                <Button variant="primary" size="sm" disabled={!text.trim() || test.submitting}
-                  onClick={() => test.submit(() => adminEndpoints.testLlmSlot({ text, slots: slots.split(",").map((s) => s.trim()).filter(Boolean) }, activeTenantId))}>
-                  <PlayCircle size={14} /> {test.submitting ? "提取中…" : "试运行"}
-                </Button>
-                <TestResultCard
-                  ok={test.result?.ok}
-                  latencyMs={test.result?.latencyMs}
-                  error={test.result?.error ?? test.error?.message}
-                  data={test.result?.data}
-                  title="槽位提取结果"
-                />
-              </CardContent>
-            </Card>
+      <PageHeader
+        title="平台 LLM"
+        description="所有租户共享平台统一配置。模型连接由环境变量或 Secret Manager 管理，后台不保存 API Key。"
+      />
+      <AsyncBoundary loading={status.loading} error={status.error} data={status.data} onRetry={status.reload}>
+        {(data) => (
+          <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <ConnectionCard title="Intento 意图识别" target="intent" connection={data.intent} />
+            <ConnectionCard title="CustomerChat 自由回复" target="customer_chat" connection={data.customerChat} />
           </div>
         )}
       </AsyncBoundary>
     </>
+  );
+}
+
+function ConnectionCard({
+  title,
+  target,
+  connection
+}: {
+  title: string;
+  target: "intent" | "customer_chat";
+  connection: PlatformLlmStatus["intent"];
+}) {
+  const test = useMutation<ProviderTestResult>();
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <CardTitle>{title}</CardTitle>
+            <CardDescription>{target === "intent" ? "验证 Responses、Streaming 与 strict JSON Schema" : "验证 Responses 与 Streaming"}</CardDescription>
+          </div>
+          <Badge variant={connection.configured ? "success" : "destructive"}>
+            {connection.configured ? "已配置" : "未配置"}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <dl className="space-y-3 text-sm">
+          <StatusRow label="Model" value={connection.model ?? "未配置"} />
+          <StatusRow label="API Base URL" value={connection.baseURL} />
+          <StatusRow label="API Key" value={connection.hasApiKey ? "已通过 Secret 配置" : "未配置"} />
+          <StatusRow label="能力要求" value={connection.capabilities.join(" / ")} />
+        </dl>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={!connection.configured || test.submitting}
+          onClick={() => test.submit(() => adminEndpoints.testPlatformLlm({target}))}
+        >
+          <PlayCircle size={14} /> {test.submitting ? "检查中..." : "运行真实健康检查"}
+        </Button>
+        <TestResultCard
+          pending={test.submitting}
+          ok={test.result?.ok}
+          latencyMs={test.result?.latencyMs}
+          error={test.result?.error ?? test.error?.message}
+          data={test.result?.data}
+          title="连接检查结果"
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function StatusRow({label, value}: {label: string; value: string}) {
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 break-all font-mono text-xs text-foreground">{value}</dd>
+    </div>
   );
 }

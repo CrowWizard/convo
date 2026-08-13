@@ -1,12 +1,28 @@
 import { describe, expect, it } from "vitest";
+import { RegexExtractor } from "../src/slot/regex-extractor.js";
 import { SlotManager } from "../src/slot/slot-manager.js";
 
 describe("SlotManager", () => {
-  it("returns empty when no extractors configured", async () => {
-    const manager = new SlotManager();
-    const slots = await manager.extractSlots("order AB-12345", ["orderId"]);
+  it("extracts built-in regex slots by default", async () => {
+    const manager = new SlotManager([new RegexExtractor()]);
+    const slots = await manager.extractSlots(
+      "订单号 AB-12345，邮箱 user@example.com，电话 13800138000，金额 ￥199.50",
+      ["orderId", "email", "phone", "amount"]
+    );
 
-    expect(slots).toEqual({});
+    expect(slots).toEqual({
+      orderId: "AB-12345",
+      email: "user@example.com",
+      phone: "13800138000",
+      amount: 199.5
+    });
+  });
+
+  it("only extracts requested regex slots", async () => {
+    const manager = new SlotManager([new RegexExtractor()]);
+
+    await expect(manager.extractSlots("订单号 AB-12345，邮箱 user@example.com", ["email"]))
+      .resolves.toEqual({email: "user@example.com"});
   });
 
   it("reports validation failures", () => {

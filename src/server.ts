@@ -15,6 +15,10 @@ import { ProductImportProcessor } from "./products/import/product-import-process
 import { BullMqProductImportQueue, BullMqProductImportWorker } from "./products/import/product-import-queue.js";
 import { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
 import { ProductSyncScheduler } from "./products/import/product-sync-scheduler.js";
+import { OpenAIGreetingGenerator } from "./admin/greeting-generator.js";
+import { PlatformLlmHealthService } from "./admin/platform-llm-health.js";
+import { RuntimeIntentDryRunService } from "./admin/intent-dry-run.js";
+import { StoreBackedTenantRuntimeConfigResolver } from "./runtime/tenant-runtime-config.js";
 
 const env = loadEnv();
 const channelDb = createDatabase(env.DATABASE_URL);
@@ -25,8 +29,8 @@ const channels = createChannelRegistry(env, channelTenantStore);
 const queue = new BullMqIncomingMessageQueue(env.REDIS_URL);
 const outboundQueue = new BullMqOutboundMessageQueue(env.REDIS_URL);
 const deduplicator = new RedisMessageDeduplicator(env.REDIS_URL);
-const sessionLock = new RedisSessionLock(env.REDIS_URL);
-const processor = new ChannelMessageProcessor(runtime, channels, deduplicator, outboundQueue, sessionLock);
+const messageLock = new RedisSessionLock(env.REDIS_URL);
+const processor = new ChannelMessageProcessor(runtime, channels, deduplicator, outboundQueue, messageLock);
 const outboundProcessor = new OutboundMessageProcessor(channels);
 const worker = new BullMqChannelMessageWorker(env.REDIS_URL, processor);
 const outboundWorker = new BullMqOutboundMessageWorker(env.REDIS_URL, outboundProcessor);
@@ -37,12 +41,44 @@ const productSyncScheduler = new ProductSyncScheduler(channelDb.db, productImpor
 productSyncScheduler.start();
 const feishuWsClientManager = new FeishuWsClientManager({ db: channelDb.db, queue });
 await feishuWsClientManager.start();
+const greetingGenerator = env.CUSTOMER_CHAT_MODEL !== undefined && env.CUSTOMER_CHAT_API_KEY !== undefined
+  ? new OpenAIGreetingGenerator({
+    model: env.CUSTOMER_CHAT_MODEL,
+    apiKey: env.CUSTOMER_CHAT_API_KEY,
+    timeoutMs: env.CUSTOMER_CHAT_TIMEOUT_MS,
+    ...(env.CUSTOMER_CHAT_BASE_URL === undefined ? {} : {baseURL: env.CUSTOMER_CHAT_BASE_URL})
+  })
+  : undefined;
+const platformLlmHealth = new PlatformLlmHealthService({
+  ...(env.INTENTO_MODEL === undefined ? {} : {model: env.INTENTO_MODEL}),
+  ...(env.INTENTO_API_KEY === undefined ? {} : {apiKey: env.INTENTO_API_KEY}),
+  ...(env.INTENTO_BASE_URL === undefined ? {} : {baseURL: env.INTENTO_BASE_URL})
+}, {
+  ...(env.CUSTOMER_CHAT_MODEL === undefined ? {} : {model: env.CUSTOMER_CHAT_MODEL}),
+  ...(env.CUSTOMER_CHAT_API_KEY === undefined ? {} : {apiKey: env.CUSTOMER_CHAT_API_KEY}),
+  ...(env.CUSTOMER_CHAT_BASE_URL === undefined ? {} : {baseURL: env.CUSTOMER_CHAT_BASE_URL}),
+  timeoutMs: env.CUSTOMER_CHAT_TIMEOUT_MS
+});
+const intentDryRun = new RuntimeIntentDryRunService(new StoreBackedTenantRuntimeConfigResolver(channelTenantStore, {
+  intentoModel: env.INTENTO_MODEL,
+  intentoBaseUrl: env.INTENTO_BASE_URL,
+  intentoApiKey: env.INTENTO_API_KEY,
+  defaultAgentName: env.CUSTOMER_CHAT_AGENT_NAME
+}));
 
 const app = await createApp(runtime, {
   channels,
    queue,
    outboundQueue,
-   admin: { db: channelDb.db, redisUrl: env.REDIS_URL, productImportQueue, feishuWsStatusProvider: feishuWsClientManager }
+   admin: {
+     db: channelDb.db,
+     redisUrl: env.REDIS_URL,
+     productImportQueue,
+     feishuWsStatusProvider: feishuWsClientManager,
+     platformLlmHealth,
+     intentDryRun,
+     ...(greetingGenerator === undefined ? {} : {greetingGenerator})
+   }
 
 });
 
@@ -67,7 +103,8 @@ const cleanup = async (signal: NodeJS.Signals) => {
     await outboundQueue.close();
     await productImportQueue.close();
     await deduplicator.close();
-    await sessionLock.close();
+    await messageLock.close();
+    await runtime.close();
     await channelDb.client.end();
     console.log("[server] shutdown complete");
     process.exit(0);

@@ -19,6 +19,7 @@ import type { AgentDecision, AgentPlan, AgentRuntime } from "./agent-runtime.js"
 import { SafetyRenderer } from "../policy/rendering/safety-renderer.js";
 import { HumanStyleRenderer } from "../policy/rendering/human-style-renderer.js";
 import { isSafeReplyHint } from "../slot/service-slot-policy.js";
+import {applyReplyBounds} from "../policy/rendering/reply-bounds.js";
 
 export class DefaultAgentRuntime implements AgentRuntime {
   private readonly configResolver: TenantRuntimeConfigResolver;
@@ -200,8 +201,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const decisions: AgentDecision[] = [{ type: "update_slots", flowName: flow.name, slots: newSlotsFromThisRound }];
 
       if (state.slot !== undefined && (mergedSlots[state.slot] === undefined || mergedSlots[state.slot] === null)) {
-        const reply = this.slotReply(context, state.slot, state, intent?.replyHint);
-        decisions.push({ type: "reply", reply });
+        decisions.push(this.slotDecision(context, flow.name, state.slot, state, intent?.replyHint));
       } else {
         decisions.push({ type: "continue_flow", flowName: flow.name });
       }
@@ -213,16 +213,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
       return this.plan({ type: "continue_flow", flowName: flow.name });
     }
 
-    const reply = this.slotReply(context, state.slot, state, intent?.replyHint);
-    return this.plan({ type: "reply", reply });
+    return this.plan(this.slotDecision(context, flow.name, state.slot, state, intent?.replyHint));
   }
 
-  private slotReply(
+  private slotDecision(
     context: RuntimeContext,
+    flowName: string,
     slotName: string,
     state: FlowDefinition["states"][string],
     replyHint: ReplyHint | undefined
-  ): string {
+  ): AgentDecision {
     if ((context.temp.userSignal?.signals ?? []).some((signal) => signal === "slot_avoidance" || signal === "disengagement")) {
       recordSlotIgnored(context.session.policyState, slotName);
     }
@@ -230,15 +230,22 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const slotState = buildSlotState(slotName, state, context.session.policyState, context.session.activeFlow?.slots[slotName]);
     const decision = decideSlotPolicy(slotState, readRhythm(context.session.policyState.rhythm));
 
-    if (decision.decision === "pause_slot_collection" && decision.reply !== undefined) return decision.reply;
-    if (decision.decision === "offer_alternative" && decision.reply !== undefined) return decision.reply;
+    if (decision.decision === "skip_slot" && state.next !== undefined) {
+      return {type: "skip_slot", flowName, slotName, nextState: state.next};
+    }
+    if (decision.decision === "pause_slot_collection" && decision.reply !== undefined) {
+      return {type: "reply", reply: decision.reply};
+    }
+    if (decision.decision === "offer_alternative" && decision.reply !== undefined) {
+      return {type: "reply", reply: decision.reply};
+    }
 
     recordSlotAsked(context.session.policyState, slotName);
     if (decision.decision === "explain_and_ask" && state.slotPolicy?.reasonRequired !== undefined) {
-      return `${state.slotPolicy.reasonRequired}${this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`}`;
+      return {type: "reply", reply: `${state.slotPolicy.reasonRequired}${this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`}`};
     }
 
-    return this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`;
+    return {type: "reply", reply: this.matchingHint(context, replyHint, slotName) ?? state.prompt ?? `请提供 ${slotName}。`};
   }
 
   private matchingHint(context: RuntimeContext, replyHint: ReplyHint | undefined, slotName: string): string | undefined {
@@ -329,7 +336,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
       policy
     });
 
-    return this.applyResponseStrategy(reply ?? createSalesOpeningReply(config.defaultAgentName), policy);
+    return this.applyRhythmStrategy(
+      this.applyResponseStrategy(reply ?? createSalesOpeningReply(config.defaultAgentName), policy),
+      context
+    );
   }
 
   private smalltalkReply(context: RuntimeContext, policy: PolicyDecision): string {
@@ -347,15 +357,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const strategy = policy?.responseStrategy;
     if (strategy === undefined) return reply;
 
-    const sentences = reply.split(/(?<=[。！？!?])/).map((part) => part.trim()).filter(Boolean);
-    const limited = sentences.slice(0, strategy.maxSentences).join("");
-    const candidate = limited.length > 0 ? limited : reply;
+    return applyReplyBounds(reply, strategy.maxSentences, strategy.maxQuestions);
+  }
 
-    if (strategy.maxQuestions === 0) {
-      return candidate.replace(/[？?]/g, "。");
-    }
-
-    return candidate;
+  private applyRhythmStrategy(reply: string, context: RuntimeContext): string {
+    const rhythm = readRhythm(context.session.policyState.rhythm);
+    const shortReply = rhythm.userShortReplyStreak >= 2 || rhythm.botExplanationStreak >= 2;
+    const noQuestion = rhythm.botQuestionStreak >= 2 || rhythm.userAvoidanceStreak >= 1 || rhythm.frictionScore >= 2;
+    return applyReplyBounds(reply, shortReply ? 1 : 3, noQuestion ? 0 : 1);
   }
 
   private getMissingSlots(flow: FlowDefinition, slots: Record<string, unknown>): string[] {

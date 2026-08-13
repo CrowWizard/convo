@@ -10,7 +10,6 @@ import { FlowDetailPage } from "./features/flows/FlowDetailPage";
 import { IntentsPage } from "./features/intents/IntentsPage";
 import { ToolsPage } from "./features/tools/ToolsPage";
 import { LlmProviderPage } from "./features/providers/LlmProviderPage";
-import { KnowledgeProviderPage } from "./features/providers/KnowledgeProviderPage";
 import { TenantsPage } from "./features/tenants/TenantsPage";
 import { TenantDetailPage } from "./features/tenants/TenantDetailPage";
 import { SettingsPage } from "./features/system/SettingsPage";
@@ -51,7 +50,7 @@ export default function App() {
               <Route path="/intents" element={<TenantOnly><IntentsPage /></TenantOnly>} />
               <Route path="/tools" element={<TenantOnly><ToolsPage /></TenantOnly>} />
               <Route path="/providers/llm" element={<PlatformOnly><LlmProviderPage /></PlatformOnly>} />
-              <Route path="/providers/knowledge" element={<PlatformOnly><KnowledgeProviderPage /></PlatformOnly>} />
+              <Route path="/providers/knowledge" element={<Navigate to="/" replace />} />
               <Route path="/tenants" element={<PlatformOnly><TenantsPage /></PlatformOnly>} />
               <Route path="/tenants/:id" element={<PlatformOnly><TenantDetailPage /></PlatformOnly>} />
               <Route path="/settings" element={<PlatformOnly><SettingsPage /></PlatformOnly>} />

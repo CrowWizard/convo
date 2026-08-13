@@ -1,5 +1,10 @@
 # 可嵌入客服 Web 前端方案
 
+> 状态：已完成并归档。当前采用 LibreDesk 官方 live chat Widget 和坐席后台，本项目只维护 Webhook、
+> Runtime 与 Agent API 桥接。原自研 iframe/Shadow DOM Widget 方案已取消，不纳入后续待办；Widget 的安装、
+> 主题、可信域名和使用说明直接采用 LibreDesk 官方文档，本项目只记录桥接所需的 Webhook/API 配置。
+> 人工接管的 tag、team、custom attribute 同步属于可选运营增强，不影响本方案完成状态。
+
 ## 目标
 
 为现有 Conversational Workflow Engine 增加第一版可嵌入第三方网站的客服前端。前端以“访客咨询前台”为核心形态，直接复用现有 `POST /api/chat`、Flow DSL、产品目录、测试额度和商务留资流程。
@@ -77,9 +82,10 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 
 这样可以省掉自研 widget、WebSocket、匿名访客、坐席后台、可信域名配置和基础客服 UI。
 
-## 原自研方案
+## 原自研方案（已取消）
 
-如果后续不采用 LibreDesk，再考虑“hosted iframe widget + loader script + Vite React widget app”。
+该方案原本用于“不采用 LibreDesk”时自行实现 hosted iframe Widget。当前已确定使用 LibreDesk 官方 Widget，
+因此不再实现 loader script、iframe React app、`web_widget` channel、静态托管和 Widget UI 测试。
 
 嵌入方只需要加入一段脚本：
 
@@ -96,7 +102,7 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 
 ## 方案对比
 
-### 方案 A：iframe widget（推荐）
+### 方案 A：iframe widget（历史备选，不实施）
 
 优点：
 
@@ -179,7 +185,7 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 - LibreDesk 的 API key/secret 只能放服务端环境变量，绝不能下发到浏览器。
 - 如果要让机器人和人工无缝接管，需要定义明确的 handoff 规则。
 
-## 自研 widget 第一版范围（备选）
+## 自研 widget 第一版范围（已取消）
 
 ### 用户体验
 
@@ -223,6 +229,8 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 
 ## 实施步骤
 
+以下步骤属于已取消的自研方案，仅保留历史参考，不再执行。
+
 1. 确认 widget 嵌入协议：script 属性、默认配置、iframe URL 参数、`postMessage` 消息类型。
 2. 增加前端工程：Vite React TypeScript、构建脚本、最小样式系统。
 3. 实现聊天状态：匿名用户/session 生成、消息列表、发送队列、错误重试。
@@ -234,6 +242,8 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 9. 记录 `operations-log.md`：按项目要求记录变更与验证结果。
 
 ## 验证标准
+
+以下标准只适用于已取消的自研方案，不作为当前 LibreDesk 集成交付标准。
 
 - `npm run build` 通过。
 - `npm run test:run` 通过。
@@ -252,6 +262,14 @@ LibreDesk 是 self-hosted omnichannel customer support desk，已内置 live cha
 
 ## 待确认点
 
-- 第一版是否只支持 hosted iframe，不同时做 Shadow DOM 直嵌。
-- widget 是否需要支持客户自定义主题色、标题和欢迎语。
-- 是否需要允许限定可嵌入域名白名单。
+- 已确认使用 LibreDesk 官方 Widget，不实施 hosted iframe 或 Shadow DOM 直嵌。
+- Widget 主题、标题、欢迎语和嵌入域名使用 LibreDesk 自身配置能力。
+- 本项目仅需记录 LibreDesk 官方 Widget 的部署前置条件和桥接配置，不维护 Widget 前端代码。
+
+## 人工接管边界
+
+人工接管同步不是自研 Widget 功能，而是 LibreDesk 桥接层的机器人控制能力：当 Runtime 判定需要人工处理时，
+应避免机器人继续自动回复同一会话，并可选地通过 LibreDesk API 设置 tag、team 或 custom attribute，方便坐席识别。
+
+当前最低要求是“人工接管状态下停止自动业务回复”；tag、team、custom attribute 同步属于运营增强，不影响
+LibreDesk 官方 Widget 的使用，可按实际坐席协作需求后续实施。

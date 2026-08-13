@@ -52,6 +52,8 @@ export class ActionExecutor {
         return this.interruptFlow(decision, context);
       case "continue_flow":
         return this.continueFlow(decision.flowName, context);
+      case "skip_slot":
+        return this.skipSlot(decision, context);
       case "resume_flow":
         return this.resumeFlow(context);
       case "clear_active_flow":
@@ -164,6 +166,36 @@ export class ActionExecutor {
     return this.dependencies.runActiveFlow(flow, context);
   }
 
+  private async skipSlot(
+    decision: Extract<AgentDecision, {type: "skip_slot"}>,
+    context: RuntimeContext
+  ): Promise<string> {
+    const flow = await this.getFlowDefinition(context.session.tenantId, decision.flowName, context.session.activeFlow?.flowVersion);
+    const activeFlow = context.session.activeFlow;
+    if (flow === undefined || activeFlow?.flowName !== decision.flowName) return "当前流程状态已变化，请重新说明您的需求。";
+    const state = flow.states[activeFlow.currentState];
+    if (
+      state?.slot !== decision.slotName ||
+      state.next !== decision.nextState ||
+      state.slotPolicy?.canSkip !== true ||
+      state.slotPolicy.required !== false
+    ) {
+      return "这个信息仍是当前流程需要确认的内容，我先不跳过。";
+    }
+
+    const skipped = isRecord(context.session.policyState.skippedSlots) ? context.session.policyState.skippedSlots : {};
+    context.session.policyState.skippedSlots = skipped;
+    skipped[`${decision.flowName}:${decision.slotName}`] = {
+      skippedAt: new Date().toISOString(),
+      stateName: activeFlow.currentState
+    };
+    await this.dependencies.eventRecorder.record(context, "state_updated", {
+      changes: [{path: `session.policyState.skippedSlots.${decision.flowName}:${decision.slotName}`, source: "message"}]
+    });
+    this.dependencies.fsm.moveToState(flow, context.session, decision.nextState);
+    return this.dependencies.runActiveFlow(flow, context);
+  }
+
   private async resumeFlow(context: RuntimeContext): Promise<string | undefined> {
     const resumedFlowName = this.dependencies.stack.resumePreviousFlow(context.session);
     if (resumedFlowName === undefined) return undefined;
@@ -236,4 +268,8 @@ export class ActionExecutor {
 
     return this.dependencies.flows.getByName(flowName);
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

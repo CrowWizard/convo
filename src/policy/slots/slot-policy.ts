@@ -60,7 +60,7 @@ export function decideSlotPolicy(slot: SlotState, rhythm: ConversationRhythmStat
   }
 
   if (slot.ignoredCount >= 2 || slot.askCount >= 3) {
-    if (slot.canSkip) return { decision: "skip_slot" };
+    if (slot.canSkip && !slot.required) return { decision: "skip_slot" };
     return { decision: "pause_slot_collection", reply: "这个信息可以稍后再补，我先不反复追问。" };
   }
 

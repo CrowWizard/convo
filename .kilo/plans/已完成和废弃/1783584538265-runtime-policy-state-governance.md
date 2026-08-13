@@ -1,5 +1,14 @@
 # Runtime 状态、策略与工具治理两阶段计划
 
+> 状态：第一阶段已完成，第二阶段原方案已废弃并归档。当前 Runtime 已落地 StateTracker、ToolPolicy、
+> ConversationAction、SafetyRenderer/HumanStyleRenderer、ContextBuilder、ActionExecutor、ToolLoop、
+> ResponseRenderer 和 EventRecorder；原第二阶段若继续执行会与现有 SkillRuntime 和 Pipeline 重复建设。
+>
+> 尚未完成的 PolicyDecision 运行时 Schema、结构化 Flow style、ToolResultEnvelope、自定义 Tool Response
+> Mapping、Renderer 边界和完整事件回放，统一由活动计划
+> `1783744322869-runtime-governance-followup-plan.md` 接管。本文仅保留为历史设计和第一阶段实施记录，
+> 不再作为独立待办来源。
+
 ## 目标
 
 把 `change` 中的建议吸收到当前项目，但不推倒现有 `RuntimeService -> AgentRuntime -> FSM -> ToolExecutor` 模式。

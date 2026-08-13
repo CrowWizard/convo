@@ -1,5 +1,8 @@
 # Patchright 生成 GoodChip products.json 计划
 
+> 状态：已完成并废弃。该 CLI/JSON 抓取方案历史上已经实现，后续由数据库、BullMQ、Product Import Adapter
+> 和 ProductSnapshot 导入链路替代。本文仅保留为历史决策记录，不应恢复为当前正式商品导入入口。
+
 ## 目标
 
 为 GoodChip 淘宝店建立一个可重复运行的抓取与清洗 workflow，使用 patchright TypeScript 从淘宝页面读取商品信息，生成当前系统可直接消费的 `products.json`。

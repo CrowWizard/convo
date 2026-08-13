@@ -1,6 +1,7 @@
 import type { RuntimeContext } from "../../runtime/runtime-context.js";
 import type { ConversationAction } from "../../runtime/conversation-action.js";
 import type { PolicyDecision } from "../policy-decision.js";
+import type {UserSignal} from "../signals/user-signal.js";
 import type { SkillManifest } from "./skill-schema.js";
 import { SkillRegistry } from "./skill-registry.js";
 import {
@@ -11,7 +12,7 @@ import {
   type PriceNegotiationPolicy,
   type TrustBuildingPolicy
 } from "./tenant-skill-policy.js";
-import { empathyLifecycle } from "./skill-lifecycle.js";
+import { empathyLifecycle, readLifecycleState } from "./skill-lifecycle.js";
 
 const MAX_REPLY_SENTENCES = 2;
 const MAX_REPLY_QUESTIONS = 1;
@@ -28,6 +29,7 @@ export class SkillRuntime {
       .filter((skill) => (
         skill.mode === "realtime" &&
         (allowedSkillIds === undefined || allowedSkillIds.includes(skill.id)) &&
+        this.lifecycleAllows(skill, context, intent) &&
         this.hasRequiredContext(skill, context) &&
         this.matches(skill, context.message.message, intent)
       ))
@@ -50,7 +52,7 @@ export class SkillRuntime {
         : this.resolveManifestAction(actionSource, context);
     const replyParts = this.replyParts(resolved.reply, actionSource, supporting, context);
     const deterministicReply = normalizeReply(replyParts);
-    const responseStrategy: ConversationResponseStrategy = this.responseStrategy(primary, supporting);
+    const responseStrategy: ConversationResponseStrategy = this.responseStrategy(primary, supporting, context);
     const statePatch = this.statePatch(resolved.action, actionSource, context);
 
     const decision: PolicyDecision = {
@@ -283,12 +285,19 @@ export class SkillRuntime {
     };
   }
 
-  private responseStrategy(primary: SkillManifest | undefined, supporting: SkillManifest[]): ConversationResponseStrategy {
+  private responseStrategy(
+    primary: SkillManifest | undefined,
+    supporting: SkillManifest[],
+    context: RuntimeContext
+  ): ConversationResponseStrategy {
     const hints = this.mergeRendererHints(primary, supporting);
+    const rhythm = rhythmState(context);
+    const suppressQuestions = rhythm.botQuestionStreak >= 2 || rhythm.userAvoidanceStreak >= 1 || rhythm.frictionScore >= 2;
+    const preferShortReply = rhythm.botExplanationStreak >= 2 || rhythm.userShortReplyStreak >= 2;
     return {
-      tone: toneFromHint(hints.tone),
-      maxSentences: sentenceLimit(hints.maxSentences),
-      maxQuestions: 1,
+      tone: rhythm.frictionScore >= 2 ? "professional" : toneFromHint(hints.tone),
+      maxSentences: preferShortReply ? 1 : sentenceLimit(hints.maxSentences),
+      maxQuestions: suppressQuestions ? 0 : 1,
       shouldSoundHuman: true,
       avoidPhrases: hints.avoidAbsoluteClaims === true ? ["保证", "一定", "最低"] : []
     };
@@ -313,6 +322,45 @@ export class SkillRuntime {
 
     if (action === "handoff_to_human" || action === "handoff_evidence_conflict") patch.setHandoffPending = true;
     return Object.keys(patch).length === 0 ? undefined : patch;
+  }
+
+  private lifecycleAllows(skill: SkillManifest, context: RuntimeContext, intent: string | undefined): boolean {
+    if (skill.id === "empathy" && !empathyLifecycle(context).canEnter) return false;
+    const lifecycle = readLifecycleState(context, skillStateName(skill.id));
+    if (lifecycle === undefined) return true;
+    const signals = context.temp.userSignal?.signals ?? [];
+    const configured = skill.lifecycle;
+    const trustIntentTriggered = skill.id === "trust-building" &&
+      intent !== undefined && skill.triggers.intents.includes(intent);
+
+    if (lifecycle.status === "exited") {
+      if (trustIntentTriggered) return true;
+      const enterSignals = configured?.enterSignals ?? (skill.id === "price-negotiation"
+        ? ["purchase_intent", "budget_probe"]
+        : skill.id === "trust-building"
+          ? ["trust_question"]
+          : []);
+      return enterSignals.some((signal) => signals.includes(signal as UserSignal));
+    }
+
+    if (lifecycle.status === "suspended") {
+      if (trustIntentTriggered) return true;
+      const resumeSignals = configured?.resumeSignals ?? (skill.id === "price-negotiation"
+        ? ["price_objection", "budget_probe", "competitor_compare", "purchase_intent"]
+        : skill.id === "trust-building"
+          ? ["trust_question"]
+          : []);
+      return resumeSignals.some((signal) => signals.includes(signal as UserSignal));
+    }
+
+    if (configured?.maxTurns !== undefined && lifecycle.turnCount >= configured.maxTurns) return false;
+    if (configured?.cooldownSeconds !== undefined && lifecycle.lastUsedAt !== undefined) {
+      const elapsed = Date.now() - Date.parse(lifecycle.lastUsedAt);
+      if (!Number.isNaN(elapsed) && elapsed < configured.cooldownSeconds * 1_000) return false;
+    }
+    if (configured?.exitSignals?.some((signal) => signals.includes(signal as UserSignal)) === true) return false;
+    if (configured?.suspendSignals?.some((signal) => signals.includes(signal as UserSignal)) === true) return false;
+    return true;
   }
 }
 
@@ -393,4 +441,32 @@ function isLegacyApprovedEvidence(value: unknown): boolean {
     typeof evidence.verifiedAt === "string" && !Number.isNaN(Date.parse(evidence.verifiedAt)) &&
     Array.isArray(facts) && facts.length > 0 &&
     facts.every((fact) => typeof fact === "string" && fact.trim().length > 0);
+}
+
+function rhythmState(context: RuntimeContext): {
+  botQuestionStreak: number;
+  botExplanationStreak: number;
+  userShortReplyStreak: number;
+  userAvoidanceStreak: number;
+  frictionScore: number;
+} {
+  const rhythm = readContextPath(context, "session.policyState.rhythm");
+  const value = typeof rhythm === "object" && rhythm !== null && !Array.isArray(rhythm)
+    ? rhythm as Record<string, unknown>
+    : {};
+  return {
+    botQuestionStreak: numberValue(value.botQuestionStreak),
+    botExplanationStreak: numberValue(value.botExplanationStreak),
+    userShortReplyStreak: numberValue(value.userShortReplyStreak),
+    userAvoidanceStreak: numberValue(value.userAvoidanceStreak),
+    frictionScore: numberValue(value.frictionScore)
+  };
+}
+
+function numberValue(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function skillStateName(skillId: string): string {
+  return skillId.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 }

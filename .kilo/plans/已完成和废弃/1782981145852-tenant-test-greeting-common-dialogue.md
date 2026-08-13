@@ -1,5 +1,12 @@
 # 租户测试、默认问候与通用称呼计划
 
+> 状态：已完成并归档。后续正式决策如下：`tenant_agents` 的默认 Agent `displayName` 是机器人身份唯一真源，
+> 租户必须设置非空身份后才能使用 Admin Test；问候语和身份回复都必须引用同一身份，称呼收集默认关闭，
+> greeting 不追加问姓。Admin Test Session 由后端强制包装为 `admin-test:${actorId}:${token}`，不与真实客户
+> Session 共用命名空间。支持通过 Responses API 根据机器人身份、persona 和业务资料显式生成问候语，生成结果
+> 和手工保存结果都必须包含完整身份名。真实 PostgreSQL 集成测试覆盖租户权限、既有 greeting 不覆盖、默认
+> Agent upsert、Greeting 发布版本、AI 生成输入和 Session 隔离。
+
 ## 背景
 
 - 当前后台已有租户管理员导航、Flow 编辑、业务上下文、会话事件和商品服务能力。

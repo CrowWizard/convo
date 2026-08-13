@@ -24,7 +24,7 @@ export function detectUserSignal(text: string, hasActiveFlow = false): UserSigna
   addSignal(signals, /你好|您好|在吗|哈喽|hello/.test(normalized), "smalltalk");
   addSignal(signals, /算了|不要了|不用了|先这样|不买了/.test(normalized), "disengagement");
   addSignal(signals, /马上下单|可以就拍|现在下单|能买|我要买|就下单/.test(normalized), "purchase_intent");
-  addSignal(signals, /真假|正品|售后|靠谱吗|资质|保证/.test(normalized), "trust_question");
+  addSignal(signals, /真假|正品|售后|靠谱|可信|凭什么|资质|保证/.test(normalized), "trust_question");
   addSignal(signals, /投诉|不满意|太差|坑人|骗人/.test(normalized), "complaint");
   addSignal(signals, /快点|赶紧|别问了|烦|急着|马上要/.test(normalized), "impatience");
 

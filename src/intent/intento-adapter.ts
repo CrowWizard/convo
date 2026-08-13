@@ -54,20 +54,23 @@ export class IntentoAdapter implements IntentRecognitionAdapter {
       const ruleResult = await this.ruleAdapter.recognize(text);
       const currentSlots = context === undefined
         ? undefined
-        : { ...context.session.slots, ...context.session.activeFlow?.slots };
+        : safeIntentSlots(context);
       const result = await this.intento.recognize(text, currentSlots);
 
       if (!result.success || !result.output) {
         console.log("[IntentoAdapter] recognize 失败:", result.error ?? "无输出");
-        return ruleResult !== undefined && ruleResult.confidence >= 0.95 ? ruleResult : undefined;
+        return ruleResult !== undefined && ruleResult.confidence >= 0.95
+          ? {...ruleResult, source: "fallback"}
+          : undefined;
       }
 
       if (result.output.code === "intent-recognized") {
-        console.log(`[IntentoAdapter] 识别到意图: ${result.output.output.intent_code}, data:`, result.output.output.data);
+        console.log(`[IntentoAdapter] 识别到意图: ${result.output.output.intent_code}`);
         const recognitionResult: IntentRecognitionResult = {
           intent: result.output.output.intent_code,
           confidence: 1.0,
           data: result.output.output.data,
+          source: "llm"
         };
 
         if (result.output.output.reply_hint !== undefined && result.output.output.reply_hint_slot !== undefined) {
@@ -89,6 +92,12 @@ export class IntentoAdapter implements IntentRecognitionAdapter {
   }
 }
 
+function safeIntentSlots(context: RuntimeContext): Record<string, unknown> {
+  const merged = { ...context.session.slots, ...context.session.activeFlow?.slots };
+  const sensitive = new Set(["service_address", "contact_info", "email", "phone", "orderId"]);
+  return Object.fromEntries(Object.entries(merged).map(([key, value]) => [key, sensitive.has(key) ? "[已记录]" : value]));
+}
+
 function mergeIntentoAndRuleResults(
   intentoResult: IntentRecognitionResult,
   ruleResult: IntentRecognitionResult | undefined
@@ -101,7 +110,8 @@ function mergeIntentoAndRuleResults(
   const result: IntentRecognitionResult = {
     intent: primary.intent,
     confidence: primary.confidence,
-    candidates
+    candidates,
+    source: preferredRuleCandidate === undefined ? "llm" : "rule"
   };
   const data = Object.keys(primary.data ?? {}).length > 0 ? primary.data : intentoResult.data;
 

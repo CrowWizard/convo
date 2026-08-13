@@ -1,5 +1,11 @@
 # 多租户运行时改造计划
 
+> 状态：已完成并归档。租户配置、Flow/Intent/Agent/渠道解析、用户/商品/Session 隔离、版本绑定、缓存与
+> 安全测试均已落地。2026-08-13 对现有 PostgreSQL 执行 `users(tenant_id,id)` 复合主键迁移，并将
+> conversations、conversation_events、flow_results 外键同步改为 `(tenant_id,user_id)`；迁移回填 2 个
+> 历史孤儿用户。真实 PostgreSQL/Redis 测试验证相同 userId、productId、sessionId 跨租户互不冲突，测试数据
+> 自动清理；`pnpm build`、全量测试和差异检查通过。
+
 ## 背景
 
 当前代码已在消息、Redis Session、事件、流程结果和产品查询中携带 `tenantId`，但 Flow、intents、AI 客服人设和 Libredesk 渠道配置仍是全局启动配置。多租户第一阶段采用 DB 配置为真源，通过 seed/脚本维护，不做完整管理后台。

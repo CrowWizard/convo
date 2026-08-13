@@ -1,5 +1,11 @@
 # Conversational Workflow Engine 实施计划
 
+> 状态：已完成并归档。本计划建立的 TypeScript 模块化对话工作流引擎、Runtime Context、FSM、Flow Stack、
+> Slot、Intent、Tool、Knowledge、Redis/PostgreSQL 持久化、Fastify API、YAML Flow、测试和运行文档均已落地。
+> 后续多租户、策略治理、多渠道、商品导入、引用消解和 Responses API 等能力均在该基础上继续演进。
+> 2026-08-13 完成最后收尾：补充独立 RegexExtractor 并接入生产 Composition Root，更新 README 当前 Runtime
+> 管线；`pnpm build`、28 个测试文件 278 项测试和 `git diff --check` 均通过。
+
 ## 目标与边界
 
 - 从空仓库创建一个完整可运行的生产级 TypeScript Conversational Workflow Engine 项目。

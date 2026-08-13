@@ -11,8 +11,10 @@ function sessionKey(tenantId: string, sessionId: string): string {
   return `tenant:${tenantId}:session:${sessionId}`;
 }
 
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+
 export class RedisSessionStore implements SessionStore {
-  public constructor(private readonly redis: Redis) {}
+  public constructor(private readonly redis: Redis, private readonly ttlSeconds = SESSION_TTL_SECONDS) {}
 
   public async loadSession(tenantId: string, sessionId: string): Promise<SessionState | undefined> {
     const raw = await this.redis.get(sessionKey(tenantId, sessionId));
@@ -26,7 +28,7 @@ export class RedisSessionStore implements SessionStore {
   }
 
   public async saveSession(session: SessionState): Promise<void> {
-    await this.redis.set(sessionKey(session.tenantId, session.id), JSON.stringify(session));
+    await this.redis.set(sessionKey(session.tenantId, session.id), JSON.stringify(session), "EX", this.ttlSeconds);
   }
 
   public async deleteSession(tenantId: string, sessionId: string): Promise<void> {
@@ -36,16 +38,27 @@ export class RedisSessionStore implements SessionStore {
 
 export class InMemorySessionStore implements SessionStore {
   private readonly sessions = new Map<string, SessionState>();
+  private readonly expiresAt = new Map<string, number>();
+
+  public constructor(private readonly ttlMs = SESSION_TTL_SECONDS * 1000) {}
 
   public async loadSession(tenantId: string, sessionId: string): Promise<SessionState | undefined> {
-    return this.sessions.get(sessionKey(tenantId, sessionId));
+    const key = sessionKey(tenantId, sessionId);
+    if ((this.expiresAt.get(key) ?? 0) <= Date.now()) {
+      this.sessions.delete(key);
+      this.expiresAt.delete(key);
+      return undefined;
+    }
+    return this.sessions.get(key);
   }
 
   public async saveSession(session: SessionState): Promise<void> {
     this.sessions.set(sessionKey(session.tenantId, session.id), sessionStateSchema.parse(session));
+    this.expiresAt.set(sessionKey(session.tenantId, session.id), Date.now() + this.ttlMs);
   }
 
   public async deleteSession(tenantId: string, sessionId: string): Promise<void> {
     this.sessions.delete(sessionKey(tenantId, sessionId));
+    this.expiresAt.delete(sessionKey(tenantId, sessionId));
   }
 }

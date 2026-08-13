@@ -10,6 +10,7 @@ import { InMemoryKnowledgeProvider } from "../knowledge/in-memory-knowledge-prov
 import { loadSkillsFromDirectory } from "../policy/skills/skill-loader.js";
 import { SkillRegistry } from "../policy/skills/skill-registry.js";
 import { SkillRuntime } from "../policy/skills/skill-runtime.js";
+import { RegexExtractor } from "../slot/regex-extractor.js";
 import { SlotManager } from "../slot/slot-manager.js";
 import { FlowStackManager } from "../stack/flow-stack-manager.js";
 import { PostgresConversationEventStore } from "../storage/postgres/conversation-event-store.js";
@@ -28,6 +29,8 @@ import { loadEnv } from "../config/env.js";
 import { CachedTenantConfigStore, PostgresTenantConfigStore } from "../tenant/tenant-config-store.js";
 import { StoreBackedTenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
 import { RuntimeService } from "./runtime.service.js";
+import { RedisRuntimeSessionLock } from "./session-lock.js";
+import { OpenAIReferenceCandidateSelector } from "../reference/reference-candidate-selector.js";
 
 export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<RuntimeService> {
   const skills = new SkillRuntime(new SkillRegistry(await loadSkillsFromDirectory(env.CONVERSATION_SKILL_DIRECTORY)));
@@ -54,7 +57,7 @@ export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<R
 
   const outputMappings = createToolOutputMappings();
   const knowledge = new InMemoryKnowledgeProvider();
-  const slots = new SlotManager();
+  const slots = new SlotManager([new RegexExtractor()]);
   const customerChat = createCustomerChatProvider(env);
   const agent = new DefaultAgentRuntime(tenantRuntime, slots, customerChat, skills);
   const tools = new ToolExecutor(toolRegistry, outputMappings, new PostgresTenantToolStore(db.db));
@@ -72,7 +75,16 @@ export async function createRuntimeContainer(env: AppEnv = loadEnv()): Promise<R
     tools,
     toolPolicy: new DefaultToolPolicy(tools),
     agent,
-    tenantRuntime
+    tenantRuntime,
+    sessionLock: new RedisRuntimeSessionLock(env.REDIS_URL),
+    ...(customerChat === undefined ? {} : {
+      referenceCandidateSelector: new OpenAIReferenceCandidateSelector({
+        model: env.CUSTOMER_CHAT_MODEL!,
+        timeoutMs: env.CUSTOMER_CHAT_TIMEOUT_MS,
+        ...(env.CUSTOMER_CHAT_API_KEY === undefined ? {} : { apiKey: env.CUSTOMER_CHAT_API_KEY }),
+        ...(env.CUSTOMER_CHAT_BASE_URL === undefined ? {} : { baseURL: env.CUSTOMER_CHAT_BASE_URL })
+      })
+    })
   });
 }
 

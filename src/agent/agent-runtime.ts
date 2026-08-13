@@ -25,6 +25,7 @@ export type AgentDecision =
       replyHint?: ReplyHint;
     }
   | { type: "continue_flow"; flowName: string }
+  | { type: "skip_slot"; flowName: string; slotName: string; nextState: string }
   | { type: "resume_flow" }
   | { type: "clear_active_flow"; reason: string }
   | { type: "reply"; reply: string };

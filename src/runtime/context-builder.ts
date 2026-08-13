@@ -11,7 +11,7 @@ import {
   type CustomerChatContext,
   type RuntimeContext
 } from "./runtime-context.js";
-import { TenantNotActiveError } from "./runtime-errors.js";
+import { SessionUserMismatchError, TenantNotActiveError } from "./runtime-errors.js";
 import type { TenantRuntimeConfigResolver } from "./tenant-runtime-config.js";
 
 export type ContextBuilderDependencies = {
@@ -42,6 +42,9 @@ export class ContextBuilder {
     }
 
     const loadedSession = await this.dependencies.sessions.loadSession(message.tenantId, message.sessionId);
+    if (loadedSession !== undefined && loadedSession.userId !== message.userId) {
+      throw new SessionUserMismatchError(message.sessionId);
+    }
     const session = loadedSession ?? createSessionState(message);
     const user = await this.dependencies.users.getOrCreateUser(message.tenantId, message.userId);
     const context = createRuntimeContext(message, session, user, {

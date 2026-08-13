@@ -35,7 +35,7 @@ export class InMemorySessionLock implements SessionLock {
   }
 
   private keyFor(message: NormalizedIncomingMessage): string {
-    return `${message.tenantId}:${message.channel}:${message.sessionId}`;
+    return `${message.tenantId}:${message.channel}:${message.messageId}`;
   }
 }
 
@@ -51,7 +51,7 @@ export class RedisSessionLock implements SessionLock {
   }
 
   public async runExclusive<T>(message: NormalizedIncomingMessage, task: () => Promise<T>): Promise<T> {
-    const key = `channel-session:lock:${message.tenantId}:${message.channel}:${message.sessionId}`;
+    const key = `channel-message:lock:${message.tenantId}:${message.channel}:${message.messageId}`;
     const token = randomUUID();
     await this.acquire(key, token);
     const renewal = setInterval(() => {

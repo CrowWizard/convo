@@ -14,6 +14,8 @@ import type { RuntimeContext } from "./runtime-context.js";
 import { StateTracker, type StateToolResultUpdate } from "./state-tracker.js";
 import type { ToolReplyDecision } from "./tool-reply-decision.js";
 import { ReferenceRegistrar } from "../reference/reference-registrar.js";
+import { currentProductAttribute } from "../tools/product-tools.js";
+import type { ProductReferenceRequest } from "../reference/reference-types.js";
 
 const SAFE_TOOL_FALLBACK_REPLY = "这个操作暂时无法处理，我先记录下来，稍后让同事帮您确认。";
 
@@ -39,6 +41,54 @@ export type ToolLoopDependencies = {
 export class ToolLoop {
   private readonly referenceRegistrar = new ReferenceRegistrar();
   public constructor(private readonly dependencies: ToolLoopDependencies) {}
+
+  public async requeryResolvedProduct(
+    request: ProductReferenceRequest,
+    context: RuntimeContext
+  ): Promise<{ status: "answered" | "verified" | "stale" | "unavailable" | "failed"; reply?: string }> {
+    const input = { productId: request.productId };
+    const permission = await this.resolveToolPermission("getProductById", input, context);
+    if (!permission.allowed) return { status: "failed", reply: SAFE_TOOL_FALLBACK_REPLY };
+
+    const toolCallId = this.dependencies.eventRecorder.createToolCallId();
+    await this.dependencies.eventRecorder.record(context, "tool_called", {
+      toolCallId,
+      toolName: "getProductById",
+      inputKeys: Object.keys(input),
+      origin: "reference_closure"
+    });
+
+    let result: unknown;
+    try {
+      result = await this.dependencies.tools.execute("getProductById", input, context);
+    } catch {
+      await this.dependencies.eventRecorder.record(context, "tool_failed", { toolCallId, toolName: "getProductById", origin: "reference_closure" });
+      return { status: "failed", reply: SAFE_TOOL_FALLBACK_REPLY };
+    }
+    await this.dependencies.eventRecorder.record(context, "tool_completed", {
+      toolCallId,
+      toolName: "getProductById",
+      success: true,
+      origin: "reference_closure"
+    });
+    await this.dependencies.eventRecorder.recordStateUpdate(context, this.applyToolResultState(context, "getProductById", result));
+
+    if (!isRecord(result) || result.found !== true || !isRecord(result.product)) {
+      return { status: "stale", reply: "刚才那款商品当前已不在有效目录中，我不能继续按旧资料回答。" };
+    }
+
+    const product = result.product;
+    context.session.slots.product_id = request.productId;
+    if (context.session.activeFlow !== undefined) context.session.activeFlow.slots.product_id = request.productId;
+    const unavailable = request.requestedFields.filter((field) => !hasCurrentProductField(product, field));
+    if (unavailable.length > 0) {
+      return { status: "unavailable", reply: "当前商品资料暂时无法确认您问的属性。" };
+    }
+
+    const reply = request.requestedFields.map((field) => `${productLabel(field)}是${currentProductField(product, field)}。`).join(" ");
+    await this.referenceRegistrar.focusProductDetail(context, result, "getProductById");
+    return request.requestedFields.length === 0 ? { status: "verified" } : { status: "answered", reply };
+  }
 
   public async runActiveFlow(flow: FlowDefinition, context: RuntimeContext): Promise<string> {
     for (let step = 0; step < 10; step += 1) {
@@ -69,7 +119,14 @@ export class ToolLoop {
     if (result.policy?.commercialClaim !== undefined) context.temp.commercialAttempted = true;
     const input = this.resolveToolInput(result.input, context);
     const allowedTools = result.policy?.allowedTools ?? [result.toolName];
-    const permission = allowedTools.includes(result.toolName)
+    const permission = !this.hasValidOrderScope(input, context)
+      ? {
+          allowed: false as const,
+          reason: "tool_policy_error" as const,
+          code: "order_reference_scope_invalid",
+          message: "订单引用未通过当前 tenant、user 和 session 范围校验。"
+        }
+      : allowedTools.includes(result.toolName)
       ? await this.resolveToolPermission(result.toolName, input, context)
       : {
           allowed: false as const,
@@ -130,7 +187,12 @@ export class ToolLoop {
       replyDecision.legacyToolReplyUsed,
       replyDecision.legacyToolReplySource
     );
-    await this.registerReferences(context, result.toolName, toolResult, replyDecision.usedToolReply);
+    await this.registerReferences(
+      context,
+      result.toolName,
+      toolResult,
+      replyDecision.usedToolReply ? replyDecision.reply : undefined
+    );
 
     if (replyDecision.action !== "handoff_to_human") {
       if (result.nextState !== undefined) {
@@ -156,12 +218,19 @@ export class ToolLoop {
     return { ...record, reply };
   }
 
-  private async registerReferences(context: RuntimeContext, toolName: string, result: unknown, presented: boolean): Promise<void> {
+  private async registerReferences(
+    context: RuntimeContext,
+    toolName: string,
+    result: unknown,
+    presentedReply: string | undefined
+  ): Promise<void> {
     const products = this.referenceRegistrar.registerProducts(
       context,
       result,
       toolName,
-      presented && (toolName === "listActiveProducts" || toolName === "searchProducts")
+      presentedReply !== undefined && (toolName === "listActiveProducts" || toolName === "searchProducts")
+        ? presentedReply
+        : false
     );
     const detail = toolName === "getProductById" ? this.referenceRegistrar.focusProductDetail(context, result, toolName) : undefined;
     for (const entity of [...products, ...(detail === undefined ? [] : [detail])]) {
@@ -349,6 +418,38 @@ export class ToolLoop {
 
     return resolved;
   }
+
+  private hasValidOrderScope(input: Record<string, unknown>, context: RuntimeContext): boolean {
+    const value = input.orderId;
+    if (typeof value !== "string" && typeof value !== "number") return true;
+    const orderId = String(value).trim();
+    return context.session.referenceState.entities.some((entity) =>
+      entity.kind === "order" &&
+      entity.stableKey === orderId &&
+      entity.tenantId === context.session.tenantId &&
+      entity.userId === context.session.userId &&
+      entity.sessionId === context.session.id
+    );
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasCurrentProductField(product: Record<string, unknown>, field: string): boolean {
+  if (["name", "spec", "price", "stock"].includes(field)) return typeof product[field] === "string" && String(product[field]).trim().length > 0;
+  if (["material", "color", "size"].includes(field)) return currentProductAttribute(product, field as "material" | "color" | "size").length > 0;
+  return false;
+}
+
+function currentProductField(product: Record<string, unknown>, field: string): string {
+  if (["name", "spec", "price", "stock"].includes(field)) return String(product[field] ?? "");
+  return currentProductAttribute(product, field as "material" | "color" | "size").join("、");
+}
+
+function productLabel(field: string): string {
+  return { name: "名称", spec: "规格", price: "价格", stock: "库存", material: "材质", color: "颜色", size: "尺寸" }[field] ?? "商品信息";
 }
 
 type SanitizedToolFailureResult = {

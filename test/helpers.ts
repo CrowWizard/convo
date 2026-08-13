@@ -17,11 +17,16 @@ import { createProductTools } from "../src/tools/product-tools.js";
 import { ToolExecutor } from "../src/tools/tool-executor.js";
 import { ToolRegistry } from "../src/tools/tool-registry.js";
 import type { IncomingMessage } from "../src/types/message.js";
+import type { ProductCatalog } from "../src/catalog/product-catalog.js";
+import type { ReferenceCandidateSelector } from "../src/reference/reference-candidate-selector.js";
 import { loadSkillsFromDirectory } from "../src/policy/skills/skill-loader.js";
 import { SkillRegistry } from "../src/policy/skills/skill-registry.js";
 import { SkillRuntime } from "../src/policy/skills/skill-runtime.js";
 
-export async function createTestRuntime(): Promise<{
+export async function createTestRuntime(options: {
+  catalog?: ProductCatalog;
+  referenceCandidateSelector?: ReferenceCandidateSelector;
+} = {}): Promise<{
   runtime: RuntimeService;
   sessions: InMemorySessionStore;
   events: InMemoryConversationEventStore;
@@ -36,7 +41,7 @@ export async function createTestRuntime(): Promise<{
     toolRegistry.register(tool);
   }
 
-  for (const tool of createProductTools(new InMemoryProductCatalog([{ 
+  const catalog = options.catalog ?? new InMemoryProductCatalog([{
     id: "claude-test",
     tenantId: "tenant-1",
     category: "ai_api",
@@ -47,7 +52,8 @@ export async function createTestRuntime(): Promise<{
     stock: "充足",
     status: "active",
     attributes: { tags: "claude" }
-  }]))) {
+  }]);
+  for (const tool of createProductTools(catalog)) {
     toolRegistry.register(tool);
   }
 
@@ -81,7 +87,8 @@ export async function createTestRuntime(): Promise<{
         results: "matched_products"
       }
     }]),
-    agent: new DefaultAgentRuntime(flows, intents, slots, undefined, "客服 010", skills)
+    agent: new DefaultAgentRuntime(flows, intents, slots, undefined, "客服 010", skills),
+    ...(options.referenceCandidateSelector === undefined ? {} : { referenceCandidateSelector: options.referenceCandidateSelector })
   });
 
   return { runtime, sessions, events, flowResults, flows };

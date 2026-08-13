@@ -3,6 +3,7 @@ import { HumanStyleRenderer } from "../policy/rendering/human-style-renderer.js"
 import { SafetyRenderer } from "../policy/rendering/safety-renderer.js";
 import type { RuntimeContext } from "./runtime-context.js";
 import type { ToolReplyDecision } from "./tool-reply-decision.js";
+import { slotReferenceSpecs } from "../reference/slot-reference-spec.js";
 
 const DEFAULT_SAFE_TOOL_FALLBACK_REPLY = "这个操作暂时无法处理，我先记录下来，稍后让同事帮您确认。";
 
@@ -36,6 +37,7 @@ export class ResponseRenderer {
       const value = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
 
       if (value === undefined || value === null) return "";
+      if (slotReferenceSpecs[slotName]?.sensitivity === "high") return "已记录的信息";
       if (typeof value === "string") return value;
       return JSON.stringify(value);
     });

@@ -102,6 +102,130 @@ describe("RuntimeService", () => {
     expect(saved?.policyState.rhythm).toMatchObject({ lastUserSignal: "slot_avoidance" });
   });
 
+  it("uses rhythm to shorten ordinary fallback and stop another question", async () => {
+    const {runtime, sessions} = await createTestRuntime();
+    const incoming = message("嗯");
+    const session = createSessionState(incoming);
+    session.policyState.rhythm = {
+      botQuestionStreak: 2,
+      botExplanationStreak: 1,
+      userShortReplyStreak: 1,
+      userAvoidanceStreak: 0,
+      frictionScore: 0
+    };
+    await sessions.saveSession(session);
+
+    const result = await runtime.handleMessage(incoming);
+
+    expect(result.reply).not.toMatch(/[？?]/);
+    expect(result.reply).not.toContain("请问");
+    expect(result.reply.split(/[。！？!?]/).filter(Boolean)).toHaveLength(1);
+  });
+
+  it("executes skip_slot by advancing an optional slot without inventing a value", async () => {
+    const {runtime, sessions, events, flows} = await createTestRuntime();
+    const flow: FlowDefinition = {
+      name: "optional_profile",
+      intent: "optional_profile",
+      initial_state: "collect_optional",
+      states: {
+        collect_optional: {
+          terminal: false,
+          slot: "optional_note",
+          prompt: "请补充可选备注。",
+          slotPolicy: {canSkip: true, required: false},
+          next: "done"
+        },
+        done: {terminal: true, prompt: "可选信息已跳过，流程继续完成。"}
+      }
+    };
+    flows.register(flow);
+    const incoming = message("暂时没有");
+    const session = createSessionState(incoming);
+    session.activeFlow = {flowName: flow.name, currentState: "collect_optional", slots: {}, completed: false};
+    session.flowStates[flow.name] = session.activeFlow;
+    session.policyState.slots = {optional_note: {askCount: 3, ignoredCount: 2}};
+    await sessions.saveSession(session);
+
+    const result = await runtime.handleMessage(incoming);
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(result.reply).toBe("可选信息已跳过，流程继续完成。");
+    expect(saved?.activeFlow).toBeUndefined();
+    expect(saved?.slots.optional_note).toBeUndefined();
+    expect(saved?.policyState.skippedSlots).toMatchObject({
+      "optional_profile:optional_note": {stateName: "collect_optional", skippedAt: expect.any(String)}
+    });
+    expect(events.events.some((event) => event.type === "tool_called")).toBe(false);
+  });
+
+  it("records safe supplemental facts during handoff without resuming commercial tools", async () => {
+    const {runtime, sessions, events} = await createTestRuntime();
+    const incoming = message("数量改成500个，颜色改成红色，规格A10");
+    const session = createSessionState(incoming);
+    session.policyState.handoff = {
+      status: "pending",
+      reason: "price_human_required",
+      requestedAt: new Date().toISOString(),
+      freeze: {commercialDecision: true, generalConversation: false}
+    };
+    await sessions.saveSession(session);
+
+    const result = await runtime.handleMessage(incoming);
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(result.reply).toContain("已经记录");
+    expect(saved?.policyState.handoff).toMatchObject({
+      supplementalFacts: {quantity: "500", color: "红色", specification: "A10"},
+      supplementalFactsUpdatedAt: expect.any(String)
+    });
+    expect(events.events.some((event) => event.type === "tool_called")).toBe(false);
+    expect(events.events.find((event) => event.type === "policy_decided")?.payload)
+      .toMatchObject({primaryDecisionType: "pending_handoff_supplemental_facts", allowedTools: []});
+  });
+
+  it("does not record negated handoff facts and keeps only corrected values", async () => {
+    const {runtime, sessions, events} = await createTestRuntime();
+    const incoming = message("不要红色，数量不是500个，要600个，规格A10改成B20");
+    const session = createSessionState(incoming);
+    session.policyState.handoff = {
+      status: "pending",
+      reason: "price_human_required",
+      requestedAt: new Date().toISOString(),
+      freeze: {commercialDecision: true, generalConversation: false}
+    };
+    await sessions.saveSession(session);
+
+    await runtime.handleMessage(incoming);
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(saved?.policyState.handoff).toMatchObject({
+      supplementalFacts: {quantity: "600", specification: "B20"}
+    });
+    expect((saved?.policyState.handoff as {supplementalFacts?: Record<string, unknown>})?.supplementalFacts)
+      .not.toHaveProperty("color");
+    expect(events.events.some((event) => event.type === "tool_called")).toBe(false);
+  });
+
+  it("removes a previously recorded handoff fact when the customer retracts it", async () => {
+    const {runtime, sessions} = await createTestRuntime();
+    const incoming = message("红色不要，数量不是要500个，规格A10不要了");
+    const session = createSessionState(incoming);
+    session.policyState.handoff = {
+      status: "pending",
+      reason: "price_human_required",
+      requestedAt: new Date().toISOString(),
+      freeze: {commercialDecision: true, generalConversation: false},
+      supplementalFacts: {color: "红色", quantity: "500", specification: "A10"}
+    };
+    await sessions.saveSession(session);
+
+    await runtime.handleMessage(incoming);
+    const saved = await sessions.loadSession("tenant-1", "session-1");
+
+    expect(saved?.policyState.handoff).toMatchObject({supplementalFacts: {}});
+  });
+
   it("persists session state after intent recognition", async () => {
     const { runtime, sessions } = await createTestRuntime();
     const reply = await runtime.handleMessage(message("我要退货"));
@@ -625,7 +749,7 @@ describe("RuntimeService", () => {
           runtime: {
             type: "http",
             method: "POST",
-            endpoint: "http://127.0.0.1:5088/{tenantId}/reply",
+            endpoint: "https://93.184.216.34/{tenantId}/reply",
             replyField: "data.customerReply"
           }
         }

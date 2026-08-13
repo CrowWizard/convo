@@ -51,6 +51,23 @@ describe("ReferenceResolver", () => {
     });
   });
 
+  it("支持 color 和 size 属性定位", () => {
+    const runtime = context("红色大号的那款");
+    new ReferenceRegistrar().registerProducts(runtime, {
+      results: [
+        { id: "red-large", name: "红色大号杯", referenceAttributes: { color: "红色", size: "大号" } },
+        { id: "blue-large", name: "蓝色大号杯", referenceAttributes: { color: "蓝色", size: "大号" } }
+      ]
+    }, "searchProducts", true);
+
+    expect(new ReferenceResolver().resolve(runtime)).toMatchObject({ status: "resolved", entity: { stableKey: "red-large" } });
+  });
+
+  it("does not treat an attribute name without a value as a product reference", () => {
+    const runtime = context("颜色");
+    expect(new ReferenceResolver().resolve(runtime)).toMatchObject({ status: "unresolved" });
+  });
+
   it("使用商品详情查询建立的焦点解析这款", () => {
     const runtime = context("这款有库存吗");
     new ReferenceRegistrar().focusProductDetail(runtime, {
@@ -71,5 +88,45 @@ describe("ReferenceResolver", () => {
     new ReferenceRegistrar().registerSlots(runtime);
 
     expect(new ReferenceResolver().resolve(runtime)).toMatchObject({ status: "ambiguous" });
+  });
+});
+
+describe("ReferenceRegistrar boundaries", () => {
+  it("only creates a batch from products present in the final reply order", () => {
+    const runtime = context("展示");
+    const registrar = new ReferenceRegistrar();
+    registrar.registerProducts(runtime, productResult(), "searchProducts", "目前展示：\n1. 木制杯\n2. 金属杯");
+
+    const batch = runtime.session.referenceState.presentationBatches.at(-1);
+    expect(batch?.entityIds.map((id) => runtime.session.referenceState.entities.find((entity) => entity.id === id)?.stableKey))
+      .toEqual(["product-b", "product-a"]);
+  });
+
+  it("does not create a batch when the final reply presents no product", () => {
+    const runtime = context("展示");
+    new ReferenceRegistrar().registerProducts(
+      runtime,
+      productResult(),
+      "searchProducts",
+      "这个操作暂时无法处理，我先记录下来。"
+    );
+
+    expect(runtime.session.referenceState.presentationBatches).toHaveLength(0);
+  });
+
+  it("moves reused entities to the recent end before capacity eviction", () => {
+    const runtime = context("展示");
+    const registrar = new ReferenceRegistrar();
+    const first = registrar.registerProducts(runtime, { results: [{ id: "old", name: "旧商品" }] }, "searchProducts", false)[0];
+    expect(first).toBeDefined();
+
+    for (let index = 0; index < 49; index += 1) {
+      registrar.registerProducts(runtime, { results: [{ id: `product-${index}`, name: `商品${index}` }] }, "searchProducts", false);
+    }
+    registrar.registerProducts(runtime, { results: [{ id: "old", name: "旧商品" }] }, "searchProducts", false);
+    registrar.registerProducts(runtime, { results: [{ id: "newest", name: "最新商品" }] }, "searchProducts", false);
+
+    expect(runtime.session.referenceState.entities.some((entity) => entity.stableKey === "old")).toBe(true);
+    expect(runtime.session.referenceState.entities).toHaveLength(50);
   });
 });

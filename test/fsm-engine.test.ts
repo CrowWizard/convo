@@ -84,7 +84,7 @@ describe("FsmEngine", () => {
   it("accepts optional policy semantics and slot policy fields", () => {
     expect(flowStateDefinitionSchema.parse({
       slot: "budget",
-      slotPolicy: { required: true, sensitivity: "medium", canSkip: true },
+      slotPolicy: { required: false, sensitivity: "medium", canSkip: true },
       policy: {
         skillIds: ["price-negotiation"],
         action: "ask_budget",
@@ -97,6 +97,14 @@ describe("FsmEngine", () => {
       slot: "budget",
       policy: { action: "ask_budget", riskLevel: "medium" }
     });
+  });
+
+  it("rejects canSkip for a required slot", () => {
+    expect(() => flowStateDefinitionSchema.parse({
+      slot: "budget",
+      slotPolicy: {required: true, canSkip: true},
+      terminal: false
+    })).toThrow("必填 Slot 不允许 canSkip=true");
   });
 
   it("returns prompt-only states and moves to the next state", () => {

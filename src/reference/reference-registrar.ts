@@ -8,9 +8,15 @@ const MAX_BATCHES = 5;
 const MAX_BATCH_ENTITIES = 20;
 
 export class ReferenceRegistrar {
-  public registerSlots(context: RuntimeContext): ReferenceEntity[] {
+  public registerSlots(context: RuntimeContext, slotNames?: string[]): ReferenceEntity[] {
     const entities: ReferenceEntity[] = [];
-    for (const [slotName, spec] of Object.entries(slotReferenceSpecs)) {
+    const specs = slotNames === undefined
+      ? Object.entries(slotReferenceSpecs)
+      : slotNames.flatMap((slotName) => {
+          const spec = slotReferenceSpecs[slotName];
+          return spec === undefined ? [] : [[slotName, spec] as const];
+        });
+    for (const [slotName, spec] of specs) {
       const value = context.session.activeFlow?.slots[slotName] ?? context.session.slots[slotName];
       if (typeof value !== "string" && typeof value !== "number") continue;
       const display = String(value).trim();
@@ -20,10 +26,22 @@ export class ReferenceRegistrar {
     return entities;
   }
 
-  public registerProducts(context: RuntimeContext, result: unknown, toolName: string, presented: boolean): ReferenceEntity[] {
+  public registerProducts(
+    context: RuntimeContext,
+    result: unknown,
+    toolName: string,
+    presented: boolean | string
+  ): ReferenceEntity[] {
     if (!isRecord(result) || !Array.isArray(result.results)) return [];
     const entities = result.results.flatMap((item) => this.registerProduct(context, item, toolName));
-    if (presented && entities.length > 0) this.createBatch(context, entities.map((entity) => entity.id));
+    const presentedEntities = typeof presented === "string"
+      ? entities
+          .map((entity) => ({ entity, index: presented.indexOf(entity.display) }))
+          .filter((item) => item.index >= 0)
+          .sort((left, right) => left.index - right.index)
+          .map((item) => item.entity)
+      : presented ? entities : [];
+    if (presentedEntities.length > 0) this.createBatch(context, presentedEntities.map((entity) => entity.id));
     return entities;
   }
 
@@ -40,7 +58,7 @@ export class ReferenceRegistrar {
       origin: "tool",
       toolName,
       turnId: context.temp.turnId
-    }, isRecord(value.referenceAttributes) ? value.referenceAttributes : undefined)];
+    }, isRecord(value.referenceHints) ? value.referenceHints : isRecord(value.referenceAttributes) ? value.referenceAttributes : undefined)];
   }
 
   private upsert(
@@ -55,13 +73,36 @@ export class ReferenceRegistrar {
     const now = new Date().toISOString();
     const existing = context.session.referenceState.entities.find((entity) => entity.kind === kind && entity.stableKey === stableKey);
     if (existing !== undefined) {
+      existing.tenantId = context.session.tenantId;
+      existing.userId = context.session.userId;
+      existing.sessionId = context.session.id;
       existing.display = display;
       existing.attributes = attributes ?? existing.attributes;
+      existing.locatorAttributes = attributes ?? existing.locatorAttributes;
+      existing.source = source;
       existing.lastMentionedAt = now;
+      const state = context.session.referenceState;
+      state.sequence += 1;
+      state.entities = [...state.entities.filter((entity) => entity.id !== existing.id), existing];
       return existing;
     }
-    const entity: ReferenceEntity = { id: randomUUID(), kind, stableKey, display, attributes, source, sensitivity, createdAt: now, lastMentionedAt: now };
+    const entity: ReferenceEntity = {
+      id: randomUUID(),
+      tenantId: context.session.tenantId,
+      userId: context.session.userId,
+      sessionId: context.session.id,
+      kind,
+      stableKey,
+      display,
+      attributes,
+      locatorAttributes: attributes,
+      source,
+      sensitivity,
+      createdAt: now,
+      lastMentionedAt: now
+    };
     context.session.referenceState.entities.push(entity);
+    context.session.referenceState.sequence += 1;
     this.evict(context);
     return entity;
   }

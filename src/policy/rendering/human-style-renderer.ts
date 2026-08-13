@@ -1,12 +1,17 @@
 import type { RenderedSafeReply, SafeReplyPlan } from "./safe-reply-plan.js";
+import {applyReplyBounds} from "./reply-bounds.js";
 
 export class HumanStyleRenderer {
   public render(plan: SafeReplyPlan): RenderedSafeReply {
-    const reply = this.style(plan);
+    const reply = applyReplyBounds(this.style(plan), plan.maxSentences, plan.maxQuestions);
     const violation = this.findViolation(plan, reply);
 
     if (violation !== undefined) {
-      return { reply: plan.fallbackReply, blocked: true, reason: violation };
+      return {
+        reply: applyReplyBounds(plan.fallbackReply, plan.maxSentences, plan.maxQuestions),
+        blocked: true,
+        reason: violation
+      };
     }
 
     return { reply, blocked: false };

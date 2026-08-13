@@ -13,6 +13,7 @@ import {
   conversations,
   flowResults,
   globalToolDefinitions,
+  tenantAgents,
   tenantFlowVersions,
   tenantIntentVersions,
   tenantProviderConfigs,
@@ -25,6 +26,11 @@ import { flowDefinitionSchema, type FlowDefinition } from "../../flow/flow-types
 import { createRecommendedServiceFlows } from "../../flow/recommended-service-flow-factory.js";
 import type { RuntimeService } from "../../runtime/runtime.service.js";
 import { createBuiltInTools } from "../../tools/built-in-tools.js";
+import type { GreetingGenerator } from "../greeting-generator.js";
+import type { PlatformLlmHealthService, PlatformLlmTarget } from "../platform-llm-health.js";
+import type {IntentDryRunService} from "../intent-dry-run.js";
+import {validateToolDryRun} from "../tool-dry-run.js";
+import {TenantPreflightService} from "../tenant-preflight.js";
 
 const SESSION_COOKIE = "convo_admin_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
@@ -59,9 +65,7 @@ const tenantSaveInputSchema = z.object({
   status: z.enum(["active", "paused", "disabled"]),
   envJson: z.record(z.string()),
   flowOverrides: z.array(z.object({ flowName: z.string().min(1), version: z.number().int().positive() })),
-  adapterBinding: z.enum(["rule", "intento"]).nullable(),
-  llmProviderId: z.string().nullable(),
-  knowledgeProviderId: z.string().nullable()
+  adapterBinding: z.enum(["rule", "intento"]).nullable()
 }).strict();
 
 const flowCreateInputSchema = z.object({ name: z.string().min(1), yaml: z.string().min(1) }).strict();
@@ -94,29 +98,19 @@ const intentRoutingSchema = z.object({
 }).strict();
 
 const intentRecognizeInputSchema = z.object({
-  text: z.string().min(1),
-  adapter: z.enum(["rule", "intento"]).optional()
+  text: z.string().min(1)
 }).strict();
 
-const providerConfigInputSchema = z.object({
-  tenantId: z.string().min(1),
-  endpoint: z.string().min(1),
-  model: z.string().min(1).optional(),
-  apiKey: z.string().optional(),
-  hasApiKey: z.boolean().optional(),
-  clearApiKey: z.boolean().optional(),
-  topK: z.number().int().positive().optional(),
-  timeoutMs: z.number().int().positive(),
-  temperature: z.number().optional(),
-  extra: z.record(z.unknown()).default({})
-}).strict();
-
-const llmTestInputSchema = z.object({ text: z.string().min(1), slots: z.array(z.string()) }).strict();
+const llmTestInputSchema = z.object({ target: z.enum(["intent", "customer_chat"]) }).strict();
 const knowledgeTestInputSchema = z.object({ query: z.string().min(1) }).strict();
 const tenantBusinessContextInputSchema = z.object({ businessContext: z.string().max(8_000).default("") }).strict();
 const tenantDialogueSettingsInputSchema = z.object({
+  agentName: z.string().trim().min(1).max(100),
   greetingReply: z.string().min(1).max(2_000),
-  identityReplyTemplate: z.string().min(1).max(500),
+  identityReplyTemplate: z.string().min(1).max(500).refine(
+    (value) => value.includes("{{agentName}}"),
+    "身份回复模板必须包含 {{agentName}}"
+  ),
   askCustomerLastNamePrompt: z.string().max(500),
   customerTitleSuffix: z.string().min(1).max(10),
   collectCustomerLastName: z.boolean()
@@ -125,6 +119,7 @@ const tenantTestMessageInputSchema = z.object({
   message: z.string().min(1).max(2_000),
   sessionId: z.string().min(1).optional()
 }).strict();
+const greetingGenerateInputSchema = z.object({ agentName: z.string().trim().min(1).max(100) }).strict();
 const tenantApplicationCreateInputSchema = z.object({ name: z.string().min(1).max(100) }).strict();
 
 const toolCreateInputSchema = z.object({
@@ -138,6 +133,9 @@ type AdminRoutesOptions = {
   db: AppDatabase;
   redisUrl: string;
   runtime?: RuntimeService;
+  greetingGenerator?: GreetingGenerator;
+  platformLlmHealth?: PlatformLlmHealthService;
+  intentDryRun?: IntentDryRunService;
 };
 
 type AdminRole = "platform_admin" | "tenant_admin";
@@ -166,7 +164,7 @@ class HttpError extends Error {
 }
 
 export async function registerAdminRoutes(app: FastifyInstance, options: AdminRoutesOptions): Promise<void> {
-  const { db, redisUrl, runtime } = options;
+  const { db, redisUrl, runtime, greetingGenerator, platformLlmHealth, intentDryRun } = options;
 
   app.post("/api/admin/auth/login", route(async (request, reply) => {
     assertJsonRequest(request);
@@ -415,7 +413,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     await ensureDefaultGreetingFlow(db, tenantId, false);
     const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
-    return mapTenantDialogueSettings(requireRow(rows[0], "tenant_not_found", "租户不存在"));
+    return mapTenantDialogueSettings(db, requireRow(rows[0], "tenant_not_found", "租户不存在"));
   }));
 
   app.put("/api/admin/tenant-test/settings", route(async (request, reply) => {
@@ -424,10 +422,44 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     assertJsonRequest(request);
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(tenantDialogueSettingsInputSchema, request.body);
-    await updateTenantSettings(db, tenantId, input);
+    if (!input.greetingReply.includes(input.agentName)) {
+      throw new HttpError(400, "greeting_identity_mismatch", "默认问候回复必须包含完整机器人身份");
+    }
+    const {agentName, ...dialogueSettings} = input;
+    await updateTenantSettings(db, tenantId, dialogueSettings);
+    await upsertDefaultAgent(db, tenantId, agentName);
     await upsertPublishedGreetingFlow(db, tenantId, input.greetingReply);
     const rows = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
-    return mapTenantDialogueSettings(requireRow(rows[0], "tenant_not_found", "租户不存在"));
+    return mapTenantDialogueSettings(db, requireRow(rows[0], "tenant_not_found", "租户不存在"));
+  }));
+
+  app.post("/api/admin/tenant-test/greeting/generate", route(async (request, reply) => {
+    const actor = await requireActor(db, request, reply);
+    if (actor === undefined) return undefined;
+    assertJsonRequest(request);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(greetingGenerateInputSchema, request.body);
+    if (greetingGenerator === undefined) {
+      throw new HttpError(503, "greeting_generator_unavailable", "未配置可用的 AI 问候语生成模型");
+    }
+    const [tenantRows, agentRows] = await Promise.all([
+      db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1),
+      db.select().from(tenantAgents).where(and(
+        eq(tenantAgents.tenantId, tenantId),
+        eq(tenantAgents.isDefault, true),
+        eq(tenantAgents.status, "active")
+      )).limit(1)
+    ]);
+    const tenant = requireRow(tenantRows[0], "tenant_not_found", "租户不存在");
+    const settings = toRecord(tenant.settings);
+    const greetingReply = await greetingGenerator.generate({
+      agentName: input.agentName,
+      ...(agentRows[0]?.personaPrompt ? {personaPrompt: agentRows[0].personaPrompt} : {}),
+      ...(typeof settings.businessContext === "string" && settings.businessContext.trim().length > 0
+        ? {businessContext: settings.businessContext.trim()}
+        : {})
+    });
+    return {greetingReply};
   }));
 
   app.post("/api/admin/tenant-test/messages", route(async (request, reply) => {
@@ -437,7 +469,8 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(tenantTestMessageInputSchema, request.body);
     if (runtime === undefined) throw new HttpError(503, "runtime_unavailable", "运行时服务不可用");
-    const sessionId = input.sessionId ?? `admin-test:${actor.id}:${randomUUID()}`;
+    await requireDefaultAgent(db, tenantId);
+    const sessionId = adminTestSessionId(actor.id, input.sessionId);
     const startedAt = Date.now();
     const result = await runtime.handleMessage({
       tenantId,
@@ -504,13 +537,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     assertPlatformAdmin(actor);
     const id = readParam(request, "id");
     await assertTenantExists(db, id);
-    return {
-      ok: true,
-      steps: [
-        { name: "tenant", ok: true, latencyMs: 0, detail: "租户存在" },
-        { name: "dry-run", ok: true, latencyMs: 0, detail: "首期仅执行无副作用检查" }
-      ]
-    };
+    return new TenantPreflightService(db, platformLlmHealth, (tenantId) => listTools(db, tenantId)).check(id);
   }));
 
   app.get("/api/admin/flows", route(async (request, reply) => {
@@ -733,11 +760,20 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const start = Date.now();
     const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
     const input = parseBody(intentRecognizeInputSchema, request.body);
-    const routing = await getIntentRouting(db, tenantId);
-    const matched = routing.rules.find((rule) => rule.examples.some((example) => isIntentExampleMatch(input.text, example)));
-    return matched === undefined
-      ? { ok: false, error: "未命中规则", latencyMs: Date.now() - start }
-      : { ok: true, intent: matched.intent, confidence: 0.8, data: {}, replyHint: matched.replyHint, latencyMs: Date.now() - start };
+    if (intentDryRun === undefined) throw new HttpError(503, "intent_dry_run_unavailable", "真实意图识别服务不可用");
+    const result = await intentDryRun.recognize(tenantId, input.text);
+    return result === undefined
+      ? {ok: false, error: "未识别到意图", latencyMs: Date.now() - start}
+      : {
+        ok: true,
+        intent: result.intent,
+        confidence: result.confidence,
+        data: result.data ?? {},
+        replyHint: result.replyHint?.text,
+        source: result.source,
+        candidates: result.candidates,
+        latencyMs: Date.now() - start
+      };
   }));
 
   app.get("/api/admin/tools", route(async (request, reply) => {
@@ -790,28 +826,33 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
     assertJsonRequest(request);
-    await resolveTenantScope(db, actor, readQueryTenantId(request), true);
-    parseBody(toolTestInputSchema, request.body);
+    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
+    const input = parseBody(toolTestInputSchema, request.body);
     const name = readParam(request, "name");
-    return { ok: true, result: { tool: name, dryRun: true }, latencyMs: 0, dryRun: true };
+    const startedAt = Date.now();
+    const definition = (await listTools(db, tenantId)).find((tool) => tool.name === name);
+    if (definition === undefined) throw new HttpError(404, "tool_not_found", "Tool 不存在");
+    const validation = validateToolDryRun(definition, input.input);
+    return validation.ok
+      ? {ok: true, result: {tool: name, validatedInput: validation.validatedInput}, latencyMs: Date.now() - startedAt, dryRun: true}
+      : {ok: false, error: validation.error, latencyMs: Date.now() - startedAt, dryRun: true};
   }));
 
   app.get("/api/admin/providers/llm", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
     assertPlatformAdmin(actor);
-    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request), true);
-    return getProviderConfig(db, tenantId, "llm");
+    if (platformLlmHealth === undefined) {
+      throw new HttpError(503, "platform_llm_status_unavailable", "平台 LLM 状态服务不可用");
+    }
+    return platformLlmHealth.status();
   }));
 
   app.put("/api/admin/providers/llm", route(async (request, reply) => {
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
     assertPlatformAdmin(actor);
-    assertJsonRequest(request);
-    const input = parseBody(providerConfigInputSchema.extend({ model: z.string().min(1) }), request.body);
-    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
-    return saveProviderConfig(db, tenantId, "llm", input);
+    throw new HttpError(405, "platform_llm_read_only", "平台 LLM 通过环境变量或 Secret Manager 配置，后台只读");
   }));
 
   app.post("/api/admin/providers/llm/test", route(async (request, reply) => {
@@ -819,9 +860,17 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     if (actor === undefined) return undefined;
     assertPlatformAdmin(actor);
     assertJsonRequest(request);
-    await resolveTenantScope(db, actor, readQueryTenantId(request), true);
-    parseBody(llmTestInputSchema, request.body);
-    return { ok: true, data: { dryRun: true }, latencyMs: 0 };
+    const input = parseBody(llmTestInputSchema, request.body);
+    if (platformLlmHealth === undefined) {
+      throw new HttpError(503, "platform_llm_status_unavailable", "平台 LLM 状态服务不可用");
+    }
+    const startedAt = Date.now();
+    try {
+      const result = await platformLlmHealth.test(input.target as PlatformLlmTarget);
+      return {ok: true, data: result, latencyMs: Date.now() - startedAt};
+    } catch (error) {
+      return {ok: false, error: safeProviderError(error), latencyMs: Date.now() - startedAt};
+    }
   }));
 
   app.get("/api/admin/providers/knowledge", route(async (request, reply) => {
@@ -836,10 +885,7 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const actor = await requireActor(db, request, reply);
     if (actor === undefined) return undefined;
     assertPlatformAdmin(actor);
-    assertJsonRequest(request);
-    const input = parseBody(providerConfigInputSchema, request.body);
-    const tenantId = await resolveTenantScope(db, actor, readQueryTenantId(request) ?? input.tenantId, true);
-    return saveProviderConfig(db, tenantId, "knowledge", input);
+    throw new HttpError(410, "tenant_provider_retired", "租户级 Knowledge Provider 已停用");
   }));
 
   app.post("/api/admin/providers/knowledge/test", route(async (request, reply) => {
@@ -945,7 +991,10 @@ export async function registerAdminRoutes(app: FastifyInstance, options: AdminRo
     const convRows = await db.select().from(conversations).where(eq(conversations.id, conversationId)).limit(1);
     const conversation = requireRow(convRows[0], "conversation_not_found", "会话不存在");
     assertTenantAccess(actor, conversation.tenantId);
-    const rows = await db.select().from(conversationEvents).where(eq(conversationEvents.conversationId, conversationId)).orderBy(desc(conversationEvents.createdAt));
+    const rows = await db.select().from(conversationEvents).where(and(
+      eq(conversationEvents.tenantId, conversation.tenantId),
+      eq(conversationEvents.conversationId, conversationId)
+    )).orderBy(desc(conversationEvents.createdAt));
     return rows.map((row) => ({
       id: row.id,
       conversationId: row.conversationId,
@@ -1218,8 +1267,6 @@ function mapTenantDetail(row: typeof tenants.$inferSelect | undefined) {
     envJson: toStringRecord(settings.envJson),
     flowOverrides: Array.isArray(settings.flowOverrides) ? settings.flowOverrides : [],
     adapterBinding: settings.adapterBinding === "rule" || settings.adapterBinding === "intento" ? settings.adapterBinding : null,
-    llmProviderId: typeof settings.llmProviderId === "string" ? settings.llmProviderId : null,
-    knowledgeProviderId: typeof settings.knowledgeProviderId === "string" ? settings.knowledgeProviderId : null,
     createdAt: tenant.createdAt.toISOString(),
     updatedAt: tenant.updatedAt.toISOString()
   };
@@ -1234,14 +1281,61 @@ function mapTenantBusinessContext(row: typeof tenants.$inferSelect) {
   };
 }
 
-function mapTenantDialogueSettings(row: typeof tenants.$inferSelect) {
+async function mapTenantDialogueSettings(db: AppDatabase, row: typeof tenants.$inferSelect) {
   const settings = dialogueSettingsFromRecord(toRecord(row.settings));
+  const agent = await getDefaultAgent(db, row.id);
 
   return {
     tenantId: row.id,
+    agentName: agent?.displayName ?? "",
     ...settings,
     updatedAt: row.updatedAt.toISOString()
   };
+}
+
+async function getDefaultAgent(db: AppDatabase, tenantId: string) {
+  const rows = await db.select().from(tenantAgents).where(and(
+    eq(tenantAgents.tenantId, tenantId),
+    eq(tenantAgents.isDefault, true),
+    eq(tenantAgents.status, "active")
+  )).limit(1);
+  return rows[0];
+}
+
+async function requireDefaultAgent(db: AppDatabase, tenantId: string) {
+  const agent = await getDefaultAgent(db, tenantId);
+  if (agent === undefined || agent.displayName.trim().length === 0) {
+    throw new HttpError(409, "agent_identity_required", "请先设置并保存机器人身份");
+  }
+  return agent;
+}
+
+async function upsertDefaultAgent(db: AppDatabase, tenantId: string, displayName: string): Promise<void> {
+  const current = await getDefaultAgent(db, tenantId);
+  if (current !== undefined) {
+    await db.update(tenantAgents).set({displayName, updatedAt: new Date()}).where(and(
+      eq(tenantAgents.tenantId, tenantId),
+      eq(tenantAgents.agentId, current.agentId)
+    ));
+    return;
+  }
+
+  await db.insert(tenantAgents).values({
+    tenantId,
+    agentId: "default",
+    displayName,
+    isDefault: true,
+    status: "active"
+  }).onConflictDoUpdate({
+    target: [tenantAgents.tenantId, tenantAgents.agentId],
+    set: {displayName, isDefault: true, status: "active", updatedAt: new Date()}
+  });
+}
+
+function adminTestSessionId(actorId: string, token?: string): string {
+  const prefix = `admin-test:${actorId}:`;
+  if (token?.startsWith(prefix)) return token;
+  return `${prefix}${token ?? randomUUID()}`;
 }
 
 export function dialogueSettingsFromRecord(settings: Record<string, unknown>) {
@@ -1320,9 +1414,7 @@ function tenantSettingsFromInput(input: z.infer<typeof tenantSaveInputSchema>): 
     slug: input.slug,
     envJson: input.envJson,
     flowOverrides: input.flowOverrides,
-    adapterBinding: input.adapterBinding ?? "intento",
-    llmProviderId: input.llmProviderId,
-    knowledgeProviderId: input.knowledgeProviderId
+    adapterBinding: input.adapterBinding ?? "intento"
   };
 }
 
@@ -1493,49 +1585,6 @@ async function stopPublishedFlowsForIntents(
   }
 }
 
-function isIntentExampleMatch(input: string, example: string): boolean {
-  const text = normalizeIntentText(input);
-  const sample = normalizeIntentText(example);
-  if (text.length === 0 || sample.length === 0) return false;
-  if (text.includes(sample) || sample.includes(text)) return true;
-  if (hasSharedIntentKeywords(text, sample)) return true;
-  return longestCommonSubstringLength(text, sample) >= 4;
-}
-
-function normalizeIntentText(value: string): string {
-  return value.toLowerCase().replace(/[\s，。！？!?、,.]/g, "").trim();
-}
-
-function longestCommonSubstringLength(left: string, right: string): number {
-  let best = 0;
-  const previous = new Array(right.length + 1).fill(0) as number[];
-  const current = new Array(right.length + 1).fill(0) as number[];
-
-  for (let i = 1; i <= left.length; i += 1) {
-    for (let j = 1; j <= right.length; j += 1) {
-      const length = left.charAt(i - 1) === right.charAt(j - 1) ? (previous[j - 1] ?? 0) + 1 : 0;
-      current[j] = length;
-      if (length > best) best = length;
-    }
-    previous.splice(0, previous.length, ...current);
-    current.fill(0);
-  }
-
-  return best;
-}
-
-function hasSharedIntentKeywords(input: string, example: string): boolean {
-  const groups = [
-    ["上门", "到店", "到家", "预约", "安排", "能来", "可以来"],
-    ["收费", "价格", "多少钱", "报价", "费用", "怎么收"],
-    ["服务", "项目", "做什么", "有什么", "哪些"],
-    ["除虫", "杀虫", "灭鼠", "蟑螂", "蚊", "蝇", "虫害", "病虫"]
-  ];
-
-  return groups.some((group) => group.some((keyword) => input.includes(keyword)) &&
-    group.some((keyword) => example.includes(keyword)));
-}
-
 async function listTools(db: AppDatabase, tenantId: string) {
   const tenantRows = await db.select().from(tenantToolDefinitions).where(and(
     eq(tenantToolDefinitions.tenantId, tenantId),
@@ -1588,6 +1637,15 @@ function mapTenantTool(tool: typeof tenantToolDefinitions.$inferSelect) {
   };
 }
 
+function safeProviderError(error: unknown): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") return "平台 LLM 连接超时";
+  if (!(error instanceof Error)) return "平台 LLM 健康检查失败";
+  const httpStatus = /^HTTP (\d{3})/.exec(error.message)?.[1];
+  if (httpStatus !== undefined) return `平台 LLM 返回 HTTP ${httpStatus}`;
+  const message = error.message.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+  return message.slice(0, 300);
+}
+
 
 async function getProviderConfig(db: AppDatabase, tenantId: string, kind: "llm" | "knowledge") {
   const rows = await db.select().from(tenantProviderConfigs).where(and(
@@ -1616,43 +1674,6 @@ async function getProviderConfig(db: AppDatabase, tenantId: string, kind: "llm" 
     timeoutMs: typeof config.timeoutMs === "number" ? config.timeoutMs : 10_000,
     extra: toRecord(config.extra)
   };
-}
-
-async function saveProviderConfig(db: AppDatabase, tenantId: string, kind: "llm" | "knowledge", input: z.input<typeof providerConfigInputSchema>) {
-  const existing = await getRawProviderConfig(db, tenantId, kind);
-  const nextConfig: Record<string, unknown> = {
-    ...existing,
-    endpoint: input.endpoint,
-    ...(input.model !== undefined ? { model: input.model } : {}),
-    ...(input.topK !== undefined ? { topK: input.topK } : {}),
-    timeoutMs: input.timeoutMs,
-    ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
-    extra: input.extra ?? {}
-  };
-
-  if (input.clearApiKey === true) {
-    delete nextConfig.apiKey;
-  } else if (input.apiKey !== undefined && input.apiKey.trim().length > 0) {
-    nextConfig.apiKey = input.apiKey;
-  }
-
-  await db.insert(tenantProviderConfigs).values({
-    tenantId,
-    kind,
-    config: nextConfig
-  }).onConflictDoUpdate({
-    target: [tenantProviderConfigs.tenantId, tenantProviderConfigs.kind],
-    set: { config: nextConfig, updatedAt: new Date() }
-  });
-  return getProviderConfig(db, tenantId, kind);
-}
-
-async function getRawProviderConfig(db: AppDatabase, tenantId: string, kind: "llm" | "knowledge"): Promise<Record<string, unknown>> {
-  const rows = await db.select().from(tenantProviderConfigs).where(and(
-    eq(tenantProviderConfigs.tenantId, tenantId),
-    eq(tenantProviderConfigs.kind, kind)
-  )).limit(1);
-  return toRecord(rows[0]?.config);
 }
 
 async function countConversations(db: AppDatabase, tenantId: string | undefined, since: Date): Promise<number> {

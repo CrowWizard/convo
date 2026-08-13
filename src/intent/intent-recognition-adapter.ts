@@ -14,6 +14,7 @@ export type IntentRecognitionCandidate = {
 
 export type IntentRecognitionResult = IntentRecognitionCandidate & {
   candidates?: IntentRecognitionCandidate[];
+  source?: "llm" | "rule" | "fallback";
 };
 
 export interface IntentRecognitionAdapter {

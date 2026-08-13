@@ -34,6 +34,7 @@ export type TempState = {
   policyStateUpdateFlags?: {
     priceRequestCountIncremented?: boolean;
   };
+  referenceTargetSlot?: string;
 };
 
 export type UserState = {

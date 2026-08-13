@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import type { AppDatabase } from "../../db/drizzle.js";
 import { conversationEvents, conversations } from "../../db/schema/index.js";
 import type { ConversationEvent } from "../../types/events.js";
@@ -53,7 +53,16 @@ export class PostgresConversationEventStore implements ConversationEventStore {
     }).from(conversationEvents).where(and(
       eq(conversationEvents.tenantId, input.tenantId),
       eq(conversationEvents.conversationId, input.conversationId),
-      inArray(conversationEvents.type, ["message_received", "reply_sent"])
+      or(
+        and(
+          eq(conversationEvents.type, "message_received"),
+          sql`length(btrim(coalesce(${conversationEvents.payload}->>'message', ''))) > 0`
+        ),
+        and(
+          eq(conversationEvents.type, "reply_sent"),
+          sql`length(btrim(coalesce(${conversationEvents.payload}->>'reply', ''))) > 0`
+        )
+      )
     )).orderBy(desc(conversationEvents.createdAt), desc(conversationEvents.id)).limit(dialogueLimit(input.limit));
 
     return rows.reverse().map((row) => dialogueMessageFromEvent(row.type, row.payload, row.createdAt));
@@ -102,6 +111,7 @@ export class InMemoryConversationEventStore implements ConversationEventStore {
     return this.events.map((event, index) => ({ event, index }))
       .filter(({ event }) => event.tenantId === input.tenantId && event.conversationId === input.conversationId)
       .filter(({ event }) => event.type === "message_received" || event.type === "reply_sent")
+      .filter(({ event }) => messageContentFromEvent(event.payload, event.type).trim().length > 0)
       .slice(-dialogueLimit(input.limit))
       .map(({ event, index }) => dialogueMessageFromEvent(
         event.type,

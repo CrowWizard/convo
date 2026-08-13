@@ -26,17 +26,22 @@ export class PostgresFlowResultStore implements FlowResultStore {
       userId: record.userId,
       flowName: record.flowName,
       intent: record.intent,
-      slots: record.slots,
+      slots: sanitizeSlots(record.slots),
       status: record.status,
       metadata: record.metadata
     });
   }
 }
 
+function sanitizeSlots(slots: Record<string, unknown>): Record<string, unknown> {
+  const sensitive = new Set(["service_address", "contact_info", "email", "phone", "orderId"]);
+  return Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, sensitive.has(key) ? "已记录的信息" : value]));
+}
+
 export class InMemoryFlowResultStore implements FlowResultStore {
   public readonly records: FlowResultRecord[] = [];
 
   public async save(record: FlowResultRecord): Promise<void> {
-    this.records.push(record);
+    this.records.push({ ...record, slots: sanitizeSlots(record.slots) });
   }
 }

@@ -119,7 +119,11 @@ export const flowStateDefinitionSchema = z.object({
     alternatives: z.array(z.string().min(1)).optional(),
     canSkip: z.boolean().optional(),
     reasonRequired: z.string().min(1).optional()
-  }).strict().optional(),
+  }).strict().superRefine((policy, context) => {
+    if (policy.required !== false && policy.canSkip === true) {
+      context.addIssue({code: z.ZodIssueCode.custom, path: ["canSkip"], message: "必填 Slot 不允许 canSkip=true"});
+    }
+  }).optional(),
   next: z.string().min(1).optional(),
   transitions: z.record(z.string().min(1)).optional(),
   tool: z.object({ name: z.string().min(1), input: z.record(z.unknown()) }).optional(),
@@ -238,8 +242,7 @@ export const intentRoutingSchema = z.object({
 });
 
 export const intentRecognizeInputSchema = z.object({
-  text: z.string().min(1),
-  adapter: z.enum(["rule", "intento"]).optional()
+  text: z.string().min(1)
 });
 export const intentRecognizeResultSchema = z.object({
   ok: z.boolean(),
@@ -247,6 +250,13 @@ export const intentRecognizeResultSchema = z.object({
   confidence: z.number().optional(),
   data: z.record(z.unknown()).optional(),
   replyHint: z.string().optional(),
+  source: z.enum(["llm", "rule", "fallback"]).optional(),
+  candidates: z.array(z.object({
+    intent: z.string(),
+    confidence: z.number(),
+    data: z.record(z.unknown()).optional(),
+    replyHint: z.object({text: z.string(), slot: z.string()}).optional()
+  })).optional(),
   error: z.string().optional(),
   latencyMs: z.number()
 });
@@ -288,16 +298,16 @@ export type ToolTestResult = z.infer<typeof toolTestResultSchema>;
 
 /* -------------------------------- providers --------------------------------- */
 
-export const llmProviderConfigSchema = z.object({
-  tenantId: z.string(),
-  endpoint: z.string().min(1),
-  model: z.string().min(1),
-  apiKey: z.string().optional(),
-  hasApiKey: z.boolean().optional(),
-  clearApiKey: z.boolean().optional(),
-  timeoutMs: z.number().int().positive(),
-  temperature: z.number().optional(),
-  extra: z.record(z.unknown())
+export const platformLlmConnectionSchema = z.object({
+  configured: z.boolean(),
+  model: z.string().nullable(),
+  baseURL: z.string(),
+  hasApiKey: z.boolean(),
+  capabilities: z.array(z.string())
+});
+export const platformLlmStatusSchema = z.object({
+  intent: platformLlmConnectionSchema,
+  customerChat: platformLlmConnectionSchema
 });
 
 export const knowledgeProviderConfigSchema = z.object({
@@ -311,7 +321,7 @@ export const knowledgeProviderConfigSchema = z.object({
   extra: z.record(z.unknown())
 });
 
-export const llmSlotTestInputSchema = z.object({ text: z.string().min(1), slots: z.array(z.string()) });
+export const platformLlmTestInputSchema = z.object({target: z.enum(["intent", "customer_chat"])});
 export const knowledgeTestInputSchema = z.object({ query: z.string().min(1) });
 
 export const providerTestResultSchema = z.object({
@@ -321,7 +331,7 @@ export const providerTestResultSchema = z.object({
   latencyMs: z.number()
 });
 
-export type LlmProviderConfig = z.infer<typeof llmProviderConfigSchema>;
+export type PlatformLlmStatus = z.infer<typeof platformLlmStatusSchema>;
 export type KnowledgeProviderConfig = z.infer<typeof knowledgeProviderConfigSchema>;
 export type ProviderTestResult = z.infer<typeof providerTestResultSchema>;
 
@@ -344,8 +354,6 @@ export const tenantDetailSchema = z.object({
   envJson: z.record(z.string()),
   flowOverrides: z.array(z.object({ flowName: z.string(), version: z.number() })),
   adapterBinding: z.enum(["rule", "intento"]).nullable(),
-  llmProviderId: z.string().nullable(),
-  knowledgeProviderId: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -356,9 +364,7 @@ export const tenantSaveInputSchema = z.object({
   status: z.enum(["active", "paused", "disabled"]),
   envJson: z.record(z.string()),
   flowOverrides: z.array(z.object({ flowName: z.string(), version: z.number() })),
-  adapterBinding: z.enum(["rule", "intento"]).nullable(),
-  llmProviderId: z.string().nullable(),
-  knowledgeProviderId: z.string().nullable()
+  adapterBinding: z.enum(["rule", "intento"]).nullable()
 });
 
 export const tenantTestResultSchema = z.object({
@@ -389,6 +395,7 @@ export type TenantBusinessContextInput = z.infer<typeof tenantBusinessContextInp
 
 export const tenantDialogueSettingsSchema = z.object({
   tenantId: z.string(),
+  agentName: z.string(),
   greetingReply: z.string(),
   identityReplyTemplate: z.string(),
   askCustomerLastNamePrompt: z.string(),
@@ -398,6 +405,8 @@ export const tenantDialogueSettingsSchema = z.object({
 });
 
 export const tenantDialogueSettingsInputSchema = tenantDialogueSettingsSchema.omit({ tenantId: true, updatedAt: true });
+export const greetingGenerateInputSchema = z.object({agentName: z.string().trim().min(1)});
+export const greetingGenerateResultSchema = z.object({greetingReply: z.string().min(1)});
 
 export const tenantTestMessageInputSchema = z.object({
   message: z.string().min(1),
@@ -415,6 +424,7 @@ export const tenantTestMessageResultSchema = z.object({
 
 export type TenantDialogueSettings = z.infer<typeof tenantDialogueSettingsSchema>;
 export type TenantDialogueSettingsInput = z.infer<typeof tenantDialogueSettingsInputSchema>;
+export type GreetingGenerateInput = z.infer<typeof greetingGenerateInputSchema>;
 export type TenantTestMessageInput = z.infer<typeof tenantTestMessageInputSchema>;
 export type TenantTestMessageResult = z.infer<typeof tenantTestMessageResultSchema>;
 

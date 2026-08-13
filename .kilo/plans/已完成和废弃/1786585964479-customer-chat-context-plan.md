@@ -1,5 +1,12 @@
 # 自由售前回复上下文补强计划
 
+> 状态：功能与验收已完成并归档。自由售前回复已接入最近对话与安全 Session 状态，历史预算、敏感字段过滤、
+> 查询失败降级和 Responses API 请求顺序均有单元测试。2026-08-13 补充真实 PostgreSQL 集成测试，验证租户、
+> Conversation、事件类型、空正文、limit 和时间顺序；增加仅覆盖有效 `message_received/reply_sent` 的部分复合
+> 索引 `idx_conversation_events_dialogue_history`。测试在同会话含 2000 条 Tool 噪声时确认 `EXPLAIN ANALYZE`
+> 使用该索引且低于 100ms 门槛，测试数据已清理。本文原“直接 push main”步骤属于历史发布流程，不作为功能
+> 完成条件；当前分支合入 main 应与工作区其他已验证变更统一走后续 Git 发布流程。
+
 ## GitHub 当前版本快照
 
 在实施本计划前，先把当前工作区全部变更作为一个版本提交并直接推送到 GitHub `origin/main`。用户已明确授权本次直接 push，不再重复询问。

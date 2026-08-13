@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ProductAttributeLocator } from "./product-attribute-spec.js";
 
 export const referenceKindSchema = z.enum(["product", "sku", "address", "time", "order", "contact", "service", "custom"]);
 export type ReferenceKind = z.infer<typeof referenceKindSchema>;
@@ -8,10 +9,14 @@ export type ReferenceSensitivity = z.infer<typeof referenceSensitivitySchema>;
 
 export const referenceEntitySchema = z.object({
   id: z.string().min(1),
+  tenantId: z.string().min(1).optional(),
+  userId: z.string().min(1).optional(),
+  sessionId: z.string().min(1).optional(),
   kind: referenceKindSchema,
   stableKey: z.string().min(1).optional(),
   display: z.string().min(1),
   attributes: z.record(z.unknown()).optional(),
+  locatorAttributes: z.record(z.unknown()).optional(),
   source: z.object({
     origin: z.enum(["user", "tool", "reply", "flow"]),
     toolName: z.string().min(1).optional(),
@@ -50,11 +55,19 @@ export type ProductAttributeSpec = {
   valueType: "text" | "number" | "boolean" | "enum";
 };
 
+export type ProductAnswerField = "name" | "spec" | "price" | "stock" | "material" | "color" | "size";
+export type ProductReferenceRequest = {
+  productId: string;
+  locatedBy: { type: "ordinal" | "focus" } | { type: "attribute"; locator: ProductAttributeLocator };
+  requestedFields: ProductAnswerField[];
+};
+
 export type ReferenceResolution = {
   status: "resolved" | "ambiguous" | "blocked" | "unresolved";
   entity?: ReferenceEntity;
   slotName?: string;
   reason?: string;
+  productRequest?: ProductReferenceRequest;
 };
 
 export function createReferenceState(): ReferenceState {

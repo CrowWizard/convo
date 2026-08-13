@@ -25,7 +25,11 @@ const flowStateSlotPolicySchema = z.object({
   alternatives: z.array(z.string().min(1)).optional(),
   canSkip: z.boolean().optional(),
   reasonRequired: z.string().min(1).optional()
-}).strict();
+}).strict().superRefine((policy, context) => {
+  if (policy.required !== false && policy.canSkip === true) {
+    context.addIssue({code: z.ZodIssueCode.custom, path: ["canSkip"], message: "必填 Slot 不允许 canSkip=true"});
+  }
+});
 
 export const flowStateDefinitionSchema = z.object({
   slot: z.string().min(1).optional(),

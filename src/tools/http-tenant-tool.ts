@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { isIP } from "node:net";
+import { lookup } from "node:dns/promises";
 import {
   commercialClaimSchema,
   commercialEvidenceSchema,
@@ -37,6 +39,8 @@ export type TenantHttpToolRuntimeValidation =
   | { valid: true }
   | { valid: false; code: string; message: string };
 
+type AddressResolver = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+
 export async function executeHttpTenantTool(
   tool: TenantToolDefinition,
   input: Record<string, unknown>,
@@ -53,6 +57,7 @@ export async function executeHttpTenantTool(
     method,
     headers: config.headers,
     signal: AbortSignal.timeout(config.timeoutMs),
+    redirect: "error"
   };
 
   if (method !== "GET") {
@@ -60,6 +65,7 @@ export async function executeHttpTenantTool(
   }
 
   try {
+    await assertSafeTenantHttpUrl(new URL(url));
     const response = await fetch(url, init);
     const responseBody = await readResponseBody(response);
 
@@ -109,11 +115,133 @@ export function validateHttpTenantToolRuntimeConfig(tool: TenantToolDefinition):
     if (url.hostname.length === 0) {
       return invalid("tenant_http_endpoint_missing_host", `租户 HTTP 工具 endpoint 缺少 host：${tool.name}`);
     }
+
+    const staticValidation = validateStaticEndpoint(url);
+    if (staticValidation !== undefined) return staticValidation;
   } catch {
     return invalid("tenant_http_endpoint_invalid", `租户 HTTP 工具 endpoint 无效：${tool.name}`);
   }
 
   return { valid: true };
+}
+
+export async function assertSafeTenantHttpEndpoint(
+  endpoint: string,
+  resolver: AddressResolver = resolveAddresses
+): Promise<void> {
+  await assertSafeTenantHttpUrl(new URL(endpoint), resolver);
+}
+
+async function assertSafeTenantHttpUrl(url: URL, resolver: AddressResolver = resolveAddresses): Promise<void> {
+  const staticValidation = validateStaticEndpoint(url);
+  if (staticValidation !== undefined) {
+    throw new Error(staticValidation.valid ? "tenant_http_endpoint_invalid" : staticValidation.code);
+  }
+  if (isIP(stripIpv6Brackets(url.hostname)) !== 0) return;
+
+  const addresses = await resolver(url.hostname);
+  if (addresses.length === 0) throw new Error("tenant_http_endpoint_dns_empty");
+  if (addresses.some(({ address }) => isForbiddenIpAddress(address))) {
+    throw new Error("tenant_http_endpoint_forbidden_address");
+  }
+  const publicCount = addresses.filter(({ address }) => isPublicIpAddress(address)).length;
+  if (publicCount > 0 && publicCount < addresses.length) {
+    throw new Error("tenant_http_endpoint_mixed_dns");
+  }
+  if (publicCount > 0 && url.protocol === "http:") {
+    throw new Error("tenant_http_public_http_forbidden");
+  }
+}
+
+async function resolveAddresses(hostname: string): Promise<Array<{ address: string; family: number }>> {
+  return lookup(hostname, { all: true, verbatim: true });
+}
+
+function validateStaticEndpoint(url: URL): TenantHttpToolRuntimeValidation | undefined {
+  if (url.username.length > 0 || url.password.length > 0) {
+    return invalid("tenant_http_endpoint_credentials_forbidden", "租户 HTTP 工具 endpoint 不允许包含 URL 凭据。");
+  }
+  const hostname = stripIpv6Brackets(url.hostname).toLowerCase().replace(/\.$/, "");
+  if (isInternalHostname(hostname)) {
+    return invalid("tenant_http_endpoint_forbidden_host", "租户 HTTP 工具 endpoint 使用了禁止访问的基础设施 host。");
+  }
+  if (isIP(hostname) !== 0 && isForbiddenIpAddress(hostname)) {
+    return invalid("tenant_http_endpoint_forbidden_address", "租户 HTTP 工具 endpoint 使用了禁止访问的保留地址。");
+  }
+  if (isIP(hostname) !== 0 && isPublicIpAddress(hostname) && url.protocol === "http:") {
+    return invalid("tenant_http_public_http_forbidden", "公网租户 HTTP Tool 必须使用 HTTPS。");
+  }
+  return undefined;
+}
+
+function isInternalHostname(hostname: string): boolean {
+  return ["metadata.google.internal", "metadata", "metadata.google.internal."].includes(hostname);
+}
+
+function isPublicIpAddress(address: string): boolean {
+  const normalized = stripIpv6Brackets(address).toLowerCase();
+  const version = isIP(normalized);
+  if (version === 4) return isPublicIpv4(normalized);
+  if (version === 6) return isPublicIpv6(normalized);
+  return false;
+}
+
+function isForbiddenIpAddress(address: string): boolean {
+  const normalized = stripIpv6Brackets(address).toLowerCase();
+  const version = isIP(normalized);
+  if (version === 4) {
+    const octets = normalized.split(".").map(Number);
+    const [a = 0, b = 0, c = 0] = octets;
+    if (a === 0 || a >= 224) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 0) return true;
+    if (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    return false;
+  }
+  if (version === 6) {
+    if (normalized === "::") return true;
+    if (normalized.startsWith("::ffff:")) return isForbiddenIpAddress(normalized.slice("::ffff:".length));
+    const first = Number.parseInt(normalized.split(":")[0] || "0", 16);
+    if ((first & 0xff00) === 0xff00) return true;
+    if ((first & 0xffc0) === 0xfe80) return true;
+    return normalized.startsWith("2001:db8:");
+  }
+  return true;
+}
+
+function isPublicIpv4(address: string): boolean {
+  const octets = address.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return false;
+  const [a = 0, b = 0, c = 0] = octets;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && c <= 2) return false;
+  if (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  return true;
+}
+
+function isPublicIpv6(address: string): boolean {
+  if (address === "::" || address === "::1") return false;
+  if (address.startsWith("::ffff:")) {
+    const mapped = address.slice("::ffff:".length);
+    return isIP(mapped) === 4 && isPublicIpv4(mapped);
+  }
+  const first = Number.parseInt(address.split(":")[0] || "0", 16);
+  if ((first & 0xfe00) === 0xfc00) return false;
+  if ((first & 0xffc0) === 0xfe80) return false;
+  if ((first & 0xff00) === 0xff00) return false;
+  if (address.startsWith("2001:db8:")) return false;
+  return true;
+}
+
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
 }
 
 function parseRuntimeConfig(tool: TenantToolDefinition): HttpToolRuntimeConfig {

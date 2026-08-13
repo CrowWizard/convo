@@ -19,7 +19,16 @@ export class PostgresUserStore implements UserStore {
     }
 
     await this.db.insert(users).values({ id: userId, tenantId, profile: {} }).onConflictDoNothing();
-    return { id: userId, tenantId, profile: {} };
+    const created = await this.db.select().from(users)
+      .where(and(eq(users.id, userId), eq(users.tenantId, tenantId)))
+      .limit(1);
+    const createdUser = created[0];
+
+    if (createdUser === undefined) {
+      throw new Error(`用户创建失败: tenantId=${tenantId}, userId=${userId}`);
+    }
+
+    return { id: createdUser.id, tenantId: createdUser.tenantId, profile: createdUser.profile };
   }
 }
 

@@ -20,7 +20,7 @@ export class EventRecorder {
       userId: context.session.userId,
       sessionId: context.session.id,
       type,
-      payload: { turnId: this.turnId(context), ...payload }
+      payload: { turnId: this.turnId(context), ...sanitizeEventPayload(payload) }
     });
   }
 
@@ -68,6 +68,33 @@ export class EventRecorder {
     context.temp.turnId = created;
     return created;
   }
+}
+
+function sanitizeEventPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const sensitiveKeys = new Set(["service_address", "contact_info", "email", "phone", "orderId", "address", "authorization", "headers"]);
+  return sanitizeRecord(payload, sensitiveKeys);
+}
+
+function sanitizeRecord(value: Record<string, unknown>, sensitiveKeys: Set<string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+    if (sensitiveKeys.has(key)) return [key, "[redacted]"];
+    if (Array.isArray(item)) return [key, item.map((entry) => sanitizeUnknown(entry, sensitiveKeys))];
+    return [key, sanitizeUnknown(item, sensitiveKeys)];
+  }));
+}
+
+function sanitizeUnknown(value: unknown, sensitiveKeys: Set<string>): unknown {
+  if (typeof value === "string") return sanitizeText(value);
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeUnknown(item, sensitiveKeys));
+  return sanitizeRecord(value as Record<string, unknown>, sensitiveKeys);
+}
+
+function sanitizeText(value: string): string {
+  return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email-redacted]")
+    .replace(/(?<!\d)1[3-9]\d{9}(?!\d)/g, "[phone-redacted]")
+    .replace(/\b(?:[A-Z]{1,6}[-_])?[A-Z0-9]{6,32}\b/g, (match) => /\d/.test(match) ? "[id-redacted]" : match);
 }
 
 function isUuid(value: string): boolean {

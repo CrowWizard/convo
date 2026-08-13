@@ -234,7 +234,7 @@ function createCatalogEvidence(product: ProductEntry): CommercialEvidence[] {
   return evidence;
 }
 
-function formatProductSummary(p: ProductEntry): Record<string, unknown> {
+export function formatProductSummary(p: ProductEntry): Record<string, unknown> {
   const facts = getAnswerableFacts(p.attributes);
   const skuDetails = getAvailableSkuDetails(p.attributes);
   return {
@@ -245,10 +245,32 @@ function formatProductSummary(p: ProductEntry): Record<string, unknown> {
     price: p.price,
     stock: p.stock,
     description: p.description,
+    referenceHints: pickReferenceAttributes(p.attributes),
     referenceAttributes: pickReferenceAttributes(p.attributes),
     facts,
     skuDetails,
   };
+}
+
+export function currentProductAttribute(summary: Record<string, unknown>, key: "material" | "color" | "size"): string[] {
+  const aliases: Record<typeof key, string[]> = {
+    material: ["material", "材质", "材料"],
+    color: ["color", "颜色", "色"],
+    size: ["size", "尺寸", "大小", "码数"]
+  };
+  const facts = Array.isArray(summary.facts) ? summary.facts.map(toRecord) : [];
+  const factValues = facts
+    .filter((fact) => aliases[key].some((alias) => String(fact.key ?? "").toLowerCase().includes(alias)))
+    .map((fact) => stringValue(fact.value))
+    .filter((value): value is string => value !== undefined);
+  if (factValues.length > 0) return [...new Set(factValues)];
+  if (key === "material") return [];
+  const details = Array.isArray(summary.skuDetails) ? summary.skuDetails.map(toRecord) : [];
+  const optionValues = details.flatMap((detail) => Array.isArray(detail.options) ? detail.options.map(toRecord) : [])
+    .filter((option) => aliases[key].some((alias) => String(option.key ?? option.name ?? option.type ?? "").toLowerCase().includes(alias)))
+    .map((option) => stringValue(option.value))
+    .filter((value): value is string => value !== undefined);
+  return [...new Set(optionValues)];
 }
 
 function pickReferenceAttributes(attributes: Record<string, unknown>): Record<string, unknown> {

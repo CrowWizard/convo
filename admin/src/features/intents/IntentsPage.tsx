@@ -58,7 +58,6 @@ export function IntentsPage() {
             <RecognizeTestCard
               recognize={recognize}
               tenantId={activeTenantId}
-              defaultAdapter={r.defaultAdapter}
             />
 
             <div className="flex items-center gap-2">
@@ -169,27 +168,22 @@ function IntentRulesCard({
 }
 
 function RecognizeTestCard({
-  recognize, defaultAdapter, tenantId
-}: { recognize: ReturnType<typeof useMutation<IntentRecognizeResult>>; defaultAdapter: IntentRouting["defaultAdapter"]; tenantId?: string }) {
+  recognize, tenantId
+}: { recognize: ReturnType<typeof useMutation<IntentRecognizeResult>>; tenantId?: string }) {
   const [text, setText] = useState("");
-  const [adapter, setAdapter] = useState(defaultAdapter);
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>试运行意图识别</CardTitle>
-        <CardDescription>按当前路由配置在 dry-run 下识别意图</CardDescription>
+        <CardDescription>复用正式 Intent Adapter，调用平台 Intento 并保留规则合并/降级；不写会话或事件。</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="输入测试文本…" className="resize-y" />
         <div className="flex items-center gap-2">
-          <Select value={adapter} onChange={(e) => setAdapter(e.target.value as IntentRouting["defaultAdapter"])} className="w-40">
-            <option value="rule">rule</option>
-            <option value="intento">intento</option>
-          </Select>
           <Button
             variant="primary" size="sm" disabled={!text.trim() || recognize.submitting}
-            onClick={() => recognize.submit(() => adminEndpoints.recognizeIntent({ text, adapter }, tenantId))}
+            onClick={() => recognize.submit(() => adminEndpoints.recognizeIntent({ text }, tenantId))}
           >
             <PlayCircle size={14} /> {recognize.submitting ? "识别中…" : "试运行"}
           </Button>
@@ -203,7 +197,9 @@ function RecognizeTestCard({
             intent: recognize.result.intent,
             confidence: recognize.result.confidence,
             data: recognize.result.data,
-            replyHint: recognize.result.replyHint
+            replyHint: recognize.result.replyHint,
+            source: recognize.result.source,
+            candidates: recognize.result.candidates
           } : undefined}
           title="意图识别结果"
         />

@@ -6,3 +6,12 @@ export class TenantNotActiveError extends Error {
     super(`Tenant is not active: ${tenantId}`);
   }
 }
+
+export class SessionUserMismatchError extends Error {
+  public readonly code = "session_user_mismatch";
+  public readonly statusCode = 403;
+
+  public constructor(sessionId: string) {
+    super(`Session does not belong to the current user: ${sessionId}`);
+  }
+}

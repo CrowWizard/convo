@@ -83,4 +83,40 @@ describe("Human policy rendering", () => {
       blocked: false
     });
   });
+
+  it("removes an excess question semantically instead of changing punctuation", () => {
+    const renderer = new HumanStyleRenderer();
+    const result = renderer.render({
+      facts: [],
+      cannotClaim: [],
+      maxQuestions: 0,
+      maxSentences: 1,
+      tone: "professional",
+      avoidPhrases: [],
+      fallbackReply: "价格通常要结合数量确认，您这边预计要多少？"
+    });
+
+    expect(result.reply).toBe("价格通常要结合数量确认。");
+    expect(result.reply).not.toContain("预计要多少");
+  });
+
+  it.each([
+    "方便说下数量吗？谢谢",
+    "方便说下数量吗？🙂",
+    "方便说下数量吗？）谢谢"
+  ])("does not leave a trailing fragment after removing a question: %s", (reply) => {
+    const result = new HumanStyleRenderer().render({
+      facts: [],
+      cannotClaim: [],
+      maxQuestions: 0,
+      maxSentences: 1,
+      tone: "professional",
+      avoidPhrases: [],
+      fallbackReply: reply
+    });
+
+    expect(result.reply).not.toBe("谢谢");
+    expect(result.reply).not.toBe("🙂");
+    expect(result.reply).not.toMatch(/[？?]/);
+  });
 });

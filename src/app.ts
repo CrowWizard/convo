@@ -11,6 +11,9 @@ import type { ProductImportJobQueue } from "./products/import/product-import-que
 import type { IncomingMessageQueue, OutboundMessageQueue } from "./queue/message-queue.js";
 import type { RuntimeService } from "./runtime/runtime.service.js";
 import type { FeishuWsClientManager } from "./channels/feishu/feishu-ws-client-manager.js";
+import type { GreetingGenerator } from "./admin/greeting-generator.js";
+import type { PlatformLlmHealthService } from "./admin/platform-llm-health.js";
+import type { IntentDryRunService } from "./admin/intent-dry-run.js";
 
 type CreateAppOptions = {
   channels?: ChannelRegistry;
@@ -21,6 +24,9 @@ type CreateAppOptions = {
     redisUrl: string;
     productImportQueue?: ProductImportJobQueue;
     feishuWsStatusProvider?: FeishuWsClientManager;
+    greetingGenerator?: GreetingGenerator;
+    platformLlmHealth?: PlatformLlmHealthService;
+    intentDryRun?: IntentDryRunService;
   };
 };
 

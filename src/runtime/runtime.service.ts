@@ -26,8 +26,11 @@ import { ActionExecutor } from "./action-executor.js";
 import { ToolLoop } from "./tool-loop.js";
 import { ReferenceRegistrar } from "../reference/reference-registrar.js";
 import { ReferenceResolver } from "../reference/reference-resolver.js";
+import type { ReferenceResolution } from "../reference/reference-types.js";
+import { InMemoryRuntimeSessionLock, type RuntimeSessionLock } from "./session-lock.js";
+import type { ReferenceCandidateSelector } from "../reference/reference-candidate-selector.js";
 
-export { TenantNotActiveError } from "./runtime-errors.js";
+export { SessionUserMismatchError, TenantNotActiveError } from "./runtime-errors.js";
 
 const SAFE_TOOL_FALLBACK_REPLY = "这个操作暂时无法处理，我先记录下来，稍后让同事帮您确认。";
 
@@ -46,6 +49,8 @@ export type RuntimeServiceDependencies = {
   stateTracker?: StateTracker;
   agent: AgentRuntime;
   tenantRuntime?: TenantRuntimeConfigResolver;
+  sessionLock?: RuntimeSessionLock;
+  referenceCandidateSelector?: ReferenceCandidateSelector;
 };
 
 export class RuntimeService {
@@ -58,8 +63,10 @@ export class RuntimeService {
   private readonly responseRenderer = new ResponseRenderer({ safeToolFallbackReply: SAFE_TOOL_FALLBACK_REPLY });
   private readonly referenceRegistrar = new ReferenceRegistrar();
   private readonly referenceResolver = new ReferenceResolver();
+  private readonly sessionLock: RuntimeSessionLock;
 
   public constructor(private readonly dependencies: RuntimeServiceDependencies) {
+    this.sessionLock = dependencies.sessionLock ?? new InMemoryRuntimeSessionLock();
     this.toolPolicy = dependencies.toolPolicy ?? new DefaultToolPolicy(dependencies.tools);
     this.stateTracker = dependencies.stateTracker ?? new StateTracker({
       slots: dependencies.slots,
@@ -100,7 +107,39 @@ export class RuntimeService {
   }
 
   public async handleMessage(message: IncomingMessage): Promise<RuntimeReply> {
+    return this.sessionLock.runExclusive({ tenantId: message.tenantId, sessionId: message.sessionId }, () => this.handleMessageLocked(message));
+  }
+
+  public async close(): Promise<void> {
+    await this.sessionLock.close();
+  }
+
+  private async handleMessageLocked(message: IncomingMessage): Promise<RuntimeReply> {
     const context = await this.contextBuilder.build(message);
+
+    if (this.hasPendingHandoff(context)) {
+      const supplemental = this.stateTracker.recordHandoffSupplementalFacts(context);
+      if (supplemental.changes.length > 0) {
+        const reply = "补充信息我已经记录，人工确认时会一并参考；在确认前我不会据此重新报价。";
+        await this.eventRecorder.record(context, "message_received", {
+          channel: message.channel,
+          message: message.message,
+          metadata: message.metadata
+        });
+        await this.eventRecorder.recordStateUpdate(context, supplemental);
+        await this.eventRecorder.recordPolicyDecision(context, {
+          stage: "before_action",
+          primaryDecisionType: "pending_handoff_supplemental_facts",
+          action: "handoff_to_human",
+          activeFlow: this.activeFlowName(context),
+          allowedTools: [],
+          supplementalFactKeys: Object.keys((context.session.policyState.handoff as Record<string, unknown>).supplementalFacts as object)
+        });
+        await this.dependencies.sessions.saveSession(context.session);
+        await this.eventRecorder.record(context, "reply_sent", {reply});
+        return {reply, state: this.toPublicState(context)};
+      }
+    }
 
     if (this.shouldFreezeForPendingHandoff(context)) {
       const reply = "该会话正在等待人工确认，暂不继续自动处理。";
@@ -148,7 +187,38 @@ export class RuntimeService {
     const policy = await this.resolveDialoguePolicy(context);
     const stateUpdate = await this.stateTracker.update(context, policy);
     await this.eventRecorder.recordStateUpdate(context, stateUpdate);
-    await this.resolveReferences(context);
+    const referenceResolution = await this.resolveReferences(context, stateUpdate.changes
+      .filter((change) => change.source === "message" && change.slotName !== undefined)
+      .map((change) => change.slotName!));
+    if (referenceResolution.status === "ambiguous" || referenceResolution.status === "blocked") {
+      this.incrementReferenceMetric(context, referenceResolution.status === "ambiguous" ? "ambiguous" : "blocked");
+      if (referenceResolution.reason === "invalid_llm_candidate" || referenceResolution.reason === "invalid_llm_product_scope") {
+        this.incrementReferenceMetric(context, "candidateRejected");
+      }
+      if (referenceResolution.reason === "sensitive_reference") this.incrementReferenceMetric(context, "sensitiveBlocked");
+      const reply = referenceResolution.status === "ambiguous"
+        ? "我还不能确定您指的是哪一个，请说一下序号、名称或具体特征。"
+        : "这项信息当前不能直接复用，请重新提供。";
+      await this.eventRecorder.recordPolicyDecision(context, {
+        stage: "before_action",
+        primaryDecisionType: `reference_${referenceResolution.status}`,
+        action: "answer_directly",
+        activeFlow: this.activeFlowName(context),
+        allowedTools: []
+      });
+      await this.dependencies.sessions.saveSession(context.session);
+      await this.eventRecorder.record(context, "reply_sent", { reply });
+      return { reply, state: this.toPublicState(context) };
+    }
+    if (referenceResolution.productRequest !== undefined && referenceResolution.productRequest.requestedFields.length > 0) {
+      const closure = await this.toolLoop.requeryResolvedProduct(referenceResolution.productRequest, context);
+      if (closure.status !== "verified") {
+        const reply = closure.reply ?? SAFE_TOOL_FALLBACK_REPLY;
+        await this.dependencies.sessions.saveSession(context.session);
+        await this.eventRecorder.record(context, "reply_sent", { reply });
+        return { reply, state: this.toPublicState(context) };
+      }
+    }
     const collectedLastName = stateUpdate.collectedLastName;
 
     if (stateUpdate.customerLastNameCollected && stateUpdate.onlyCustomerLastName && collectedLastName !== undefined) {
@@ -365,6 +435,8 @@ export class RuntimeService {
   }
 
   private toPublicState(context: RuntimeContext): Record<string, unknown> {
+    const publicSlots = redactSlots(context.session.slots);
+    const publicFlowSlots = context.session.activeFlow === undefined ? undefined : redactSlots(context.session.activeFlow.slots);
     return {
       sessionId: context.session.id,
       tenantId: context.session.tenantId,
@@ -372,43 +444,126 @@ export class RuntimeService {
         flowName: context.session.activeFlow.flowName,
         flowVersion: context.session.activeFlow.flowVersion,
         currentState: context.session.activeFlow.currentState,
-        slots: context.session.activeFlow.slots
+        slots: publicFlowSlots
       },
       flowStack: context.session.flowStack.map((snapshot) => ({
         flowName: snapshot.flowName,
         flowVersion: snapshot.flowVersion,
         currentState: snapshot.currentState
       })),
-      slots: context.session.slots,
-      referenceState: context.session.referenceState,
-      toolResults: context.temp.toolResults
+      slots: publicSlots,
+      referenceState: {
+        version: context.session.referenceState.version,
+        sequence: context.session.referenceState.sequence,
+        entities: context.session.referenceState.entities.map((entity) => ({
+          id: entity.id,
+          kind: entity.kind,
+          display: entity.sensitivity === "high" ? "已记录的信息" : entity.display,
+          sensitivity: entity.sensitivity,
+          lastMentionedAt: entity.lastMentionedAt
+        })),
+        presentationBatches: context.session.referenceState.presentationBatches,
+        focus: context.session.referenceState.focus
+      },
+      toolResults: redactToolResults(context.temp.toolResults)
     };
   }
 
-  private async resolveReferences(context: RuntimeContext): Promise<void> {
-    const registered = this.referenceRegistrar.registerSlots(context);
+  private async resolveReferences(context: RuntimeContext, changedSlotNames: string[]): Promise<ReferenceResolution> {
+    const targetSlot = await this.currentReferenceTargetSlot(context);
+    if (targetSlot === undefined) delete context.temp.referenceTargetSlot;
+    else context.temp.referenceTargetSlot = targetSlot;
+    const registered = this.referenceRegistrar.registerSlots(context, changedSlotNames);
     for (const entity of registered) {
+      this.incrementReferenceMetric(context, "registered");
       await this.eventRecorder.record(context, "reference_registered", { entityId: entity.id, kind: entity.kind, source: entity.source.origin });
     }
-    const resolution = this.referenceResolver.resolve(context);
+    let resolution = this.referenceResolver.resolve(context);
+    if (resolution.status === "unresolved" && this.dependencies.referenceCandidateSelector !== undefined) {
+      resolution = await this.resolveWithCandidateSelector(context, resolution);
+    }
     if (resolution.status === "resolved" && resolution.entity !== undefined && resolution.slotName !== undefined) {
       const value = resolution.entity.stableKey;
-      if (value === undefined) return;
-      context.session.slots[resolution.slotName] = value;
-      if (context.session.activeFlow !== undefined) context.session.activeFlow.slots[resolution.slotName] = value;
+      if (value === undefined) return { status: "unresolved" };
+      if (resolution.productRequest === undefined || resolution.productRequest.requestedFields.length === 0) {
+        context.session.slots[resolution.slotName] = value;
+        if (context.session.activeFlow !== undefined) context.session.activeFlow.slots[resolution.slotName] = value;
+      }
       await this.eventRecorder.record(context, "reference_resolved", {
         entityId: resolution.entity.id,
         kind: resolution.entity.kind,
         slotName: resolution.slotName
       });
-      return;
+      this.incrementReferenceMetric(context, "resolved");
+      return resolution;
     }
     if (resolution.status === "ambiguous" || resolution.status === "blocked") {
       await this.eventRecorder.record(context, resolution.status === "ambiguous" ? "reference_ambiguous" : "reference_blocked", {
         reason: resolution.reason
       });
     }
+    return resolution;
   }
+
+  private async currentReferenceTargetSlot(context: RuntimeContext): Promise<string | undefined> {
+    const activeFlow = context.session.activeFlow;
+    if (activeFlow === undefined) return undefined;
+    const flow = await this.getFlowDefinition(context.session.tenantId, activeFlow.flowName, activeFlow.flowVersion);
+    return flow?.states[activeFlow.currentState]?.slot;
+  }
+
+  private async resolveWithCandidateSelector(
+    context: RuntimeContext,
+    fallback: ReferenceResolution
+  ): Promise<ReferenceResolution> {
+    if (!/(这款|这个|那个|它|前面|刚才|上一个)/.test(context.message.message)) return fallback;
+    const candidates = context.session.referenceState.entities.filter((entity) => entity.sensitivity === "low").slice(-5);
+    const selection = await this.dependencies.referenceCandidateSelector!.select(context.message.message, candidates);
+    if (selection === undefined || selection.confidence < 0.8) return fallback;
+    const entity = candidates.find((candidate) => candidate.id === selection.entityId);
+    if (entity === undefined) return { status: "blocked", reason: "invalid_llm_candidate" };
+    if (entity.kind === "product" && !this.isValidProductCandidate(context, entity.id)) {
+      return { status: "blocked", reason: "invalid_llm_product_scope" };
+    }
+    const slotName = slotForReferenceKind(entity.kind);
+    return slotName === undefined ? fallback : { status: "resolved", entity, slotName };
+  }
+
+  private isValidProductCandidate(context: RuntimeContext, entityId: string): boolean {
+    if (context.session.referenceState.focus?.entityId === entityId) return true;
+    return context.session.referenceState.presentationBatches.some((batch) => batch.entityIds.includes(entityId));
+  }
+
+  private incrementReferenceMetric(
+    context: RuntimeContext,
+    key: "registered" | "resolved" | "ambiguous" | "blocked" | "candidateRejected" | "sensitiveBlocked"
+  ): void {
+    const current = typeof context.session.metadata.referenceMetrics === "object" && context.session.metadata.referenceMetrics !== null
+      ? context.session.metadata.referenceMetrics as Record<string, unknown>
+      : {};
+    const value = typeof current[key] === "number" ? current[key] as number : 0;
+    context.session.metadata.referenceMetrics = { ...current, [key]: value + 1 };
+  }
+}
+
+function redactSlots(slots: Record<string, unknown>): Record<string, unknown> {
+  const sensitive = new Set(["service_address", "contact_info", "email", "phone", "orderId"]);
+  return Object.fromEntries(Object.entries(slots).map(([key, value]) => [key, sensitive.has(key) ? "已记录的信息" : value]));
+}
+
+function redactToolResults(results: Record<string, unknown>): Record<string, unknown> {
+  const sensitiveKeys = new Set(["service_address", "contact_info", "email", "phone", "orderId", "authorization", "headers"]);
+  return Object.fromEntries(Object.entries(results).map(([toolName, result]) => [toolName, redactValue(result, sensitiveKeys)]));
+}
+
+function redactValue(value: unknown, sensitiveKeys: Set<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, sensitiveKeys));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sensitiveKeys.has(key) ? "已记录的信息" : redactValue(item, sensitiveKeys)]));
+}
+
+function slotForReferenceKind(kind: string): string | undefined {
+  return { product: "product_id", service: "service_need", time: "expected_visit_time" }[kind];
 }
 
 function stringSetting(value: unknown, fallback: string): string {

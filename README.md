@@ -5,20 +5,23 @@
 ## 架构
 
 ```text
-Channel/API -> RuntimeService -> AgentRuntime -> AgentPlan
-                 |               |              |
-                 |               |              +-> IntentRecognitionAdapter
-                 |               |              +-> SlotExtractor/SlotValidator
-                 |               |              +-> FlowRegistry
-                 |               |
-                 |               +-> FsmEngine/FlowStack/ToolExecutor/KnowledgeProvider
-                 +--------------------------------------------------------------> Redis Session + PostgreSQL Event Store
+Channel/API
+    |
+    v
+RuntimeService
+    +-> ContextBuilder -> Redis Session + PostgreSQL User/Event Store
+    +-> StateTracker -> SlotExtractor/SlotValidator + Reference Resolver
+    +-> AgentRuntime -> Intent Adapter + FlowRegistry + Skill/Policy Runtime
+    +-> ActionExecutor -> FSM + FlowStack + ToolLoop + KnowledgeProvider
+    +-> ResponseRenderer
+    +-> EventRecorder -> PostgreSQL Event Store
 ```
 
 核心边界：
 
 - `src/api`：Fastify 协议适配，只负责请求校验和响应返回。
-- `src/runtime`：上下文加载、执行 `AgentPlan`、事件记录、Session 持久化。
+- `src/runtime`：通过 ContextBuilder、StateTracker、ActionExecutor、ToolLoop、ResponseRenderer 和 EventRecorder
+  编排上下文加载、状态更新、动作执行、回复渲染、事件记录与 Session 持久化。
 - `src/agent`：统一决策层，负责 active flow 判断、slot 提取决策、intent routing、中断决策和 Knowledge fallback 决策。
 - `src/flow`：YAML Flow 加载与注册索引。
 - `src/fsm`：纯 FSM 状态推进，不访问 HTTP、Redis 或 PostgreSQL。

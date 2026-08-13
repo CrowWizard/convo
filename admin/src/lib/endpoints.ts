@@ -8,11 +8,12 @@ import {
   recommendedServiceDraftResultSchema,
   intentRecognizeInputSchema, intentRecognizeResultSchema, intentRoutingSchema,
   toolDefinitionSchema, toolCreateInputSchema, toolTestInputSchema, toolTestResultSchema,
-  llmProviderConfigSchema, llmSlotTestInputSchema, knowledgeProviderConfigSchema,
+  platformLlmStatusSchema, platformLlmTestInputSchema, knowledgeProviderConfigSchema,
   knowledgeTestInputSchema, providerTestResultSchema,
   tenantDetailSchema, tenantSaveInputSchema, tenantSummarySchema, tenantTestResultSchema,
   tenantBusinessContextInputSchema, tenantBusinessContextSchema,
   tenantDialogueSettingsInputSchema, tenantDialogueSettingsSchema,
+  greetingGenerateInputSchema, greetingGenerateResultSchema,
   tenantTestMessageInputSchema, tenantTestMessageResultSchema,
   conversationEventSchema, conversationSummarySchema,
   productApplyResultSchema, productImportCapabilitySchema, productImportJobSchema,
@@ -28,9 +29,9 @@ import {
   type RecommendedServiceDraftResult,
   type IntentRouting, type IntentRecognizeResult,
   type ToolDefinition, type ToolTestResult,
-  type LlmProviderConfig, type KnowledgeProviderConfig, type ProviderTestResult,
+  type PlatformLlmStatus, type KnowledgeProviderConfig, type ProviderTestResult,
   type TenantSummary, type TenantDetail, type TenantTestResult, type TenantBusinessContextInput,
-  type TenantDialogueSettingsInput, type TenantTestMessageInput, type TenantTestMessageResult,
+  type TenantDialogueSettingsInput, type GreetingGenerateInput, type TenantTestMessageInput, type TenantTestMessageResult,
   type ConversationSummary, type ConversationEvent,
   type Product, type ProductInput, type ProductImportJob, type ProductImportSnapshotSession,
   type ProductManualTemplateInput,
@@ -108,10 +109,9 @@ export const adminEndpoints = {
     api.post(withTenant(`/tools/${encodeURIComponent(name)}/test`, tenantId), toolTestResultSchema, input),
 
   /* providers */
-  getLlmProvider: (tenantId?: string, signal?: AbortSignal) => api.get(withTenant("/providers/llm", tenantId), llmProviderConfigSchema, signal),
-  putLlmProvider: (input: LlmProviderConfig, tenantId?: string) => api.put(withTenant("/providers/llm", tenantId), llmProviderConfigSchema, input),
-  testLlmSlot: (input: z.infer<typeof llmSlotTestInputSchema>, tenantId?: string) =>
-    api.post(withTenant("/providers/llm/test", tenantId), providerTestResultSchema, input),
+  getPlatformLlmStatus: (signal?: AbortSignal) => api.get("/providers/llm", platformLlmStatusSchema, signal),
+  testPlatformLlm: (input: z.infer<typeof platformLlmTestInputSchema>) =>
+    api.post("/providers/llm/test", providerTestResultSchema, input),
   getKnowledgeProvider: (tenantId?: string, signal?: AbortSignal) =>
     api.get(withTenant("/providers/knowledge", tenantId), knowledgeProviderConfigSchema, signal),
   putKnowledgeProvider: (input: KnowledgeProviderConfig, tenantId?: string) =>
@@ -138,6 +138,9 @@ export const adminEndpoints = {
     api.get(withTenant("/tenant-test/settings", tenantId), tenantDialogueSettingsSchema, signal),
   putTenantDialogueSettings: (input: TenantDialogueSettingsInput, tenantId?: string) =>
     api.put(withTenant("/tenant-test/settings", tenantId), tenantDialogueSettingsSchema, tenantDialogueSettingsInputSchema.parse(input)),
+  generateTenantGreeting: (input: GreetingGenerateInput, tenantId?: string) =>
+    api.post(withTenant("/tenant-test/greeting/generate", tenantId), greetingGenerateResultSchema,
+      greetingGenerateInputSchema.parse(input)),
   sendTenantTestMessage: (input: TenantTestMessageInput, tenantId?: string) =>
     api.post(withTenant("/tenant-test/messages", tenantId), tenantTestMessageResultSchema, tenantTestMessageInputSchema.parse(input)),
   listTenantTestConversations: (tenantId?: string, signal?: AbortSignal) =>
@@ -264,7 +267,7 @@ export type {
   FlowDefinitionSummary, FlowDetail, FlowValidationResult, RecommendedServiceDraftResult,
   IntentRouting, IntentRecognizeResult,
   ToolDefinition, ToolTestResult,
-  LlmProviderConfig, KnowledgeProviderConfig, ProviderTestResult,
+  PlatformLlmStatus, KnowledgeProviderConfig, ProviderTestResult,
   TenantSummary, TenantDetail, TenantTestResult, TenantTestMessageResult,
   ConversationSummary, ConversationEvent,
   Product, ProductImportJob, ProductImportSnapshotSession, ProductImportSource, ChannelConfig, ChannelSecretRevealInput, FeishuWsStatus,

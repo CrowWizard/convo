@@ -29,6 +29,7 @@ export function TenantTestPage() {
   );
   const send = useMutation<TenantTestMessageResult>();
   const save = useMutation<TenantDialogueSettings>();
+  const generateGreeting = useMutation<{greetingReply: string}>();
   const removeConversation = useMutation<{ ok: boolean }>();
   const [message, setMessage] = useState("你好");
   const [sessionId, setSessionId] = useState(() => createSessionId());
@@ -260,13 +261,34 @@ export function TenantTestPage() {
                 <CardDescription>保存问候语会同步生成并发布 greeting Flow。</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
-                <FieldGroup label="默认问候回复" helper="客户进入问候意图时返回，保存后以系统生成 Flow 为准。">
+                <FieldGroup label="机器人身份" helper="必填。问候语、身份回答和 AI 自由回复统一使用这个名称。">
+                  <Input
+                    value={value.agentName}
+                    onChange={(event) => setDraft({ ...value, agentName: event.target.value })}
+                    placeholder="例如：小安客服"
+                  />
+                </FieldGroup>
+                <FieldGroup label="默认问候回复" helper="必须与机器人身份一致，保存后同步发布 greeting Flow。">
                   <Textarea
                     rows={4}
                     value={value.greetingReply}
                     onChange={(event) => setDraft({ ...value, greetingReply: event.target.value })}
                   />
                 </FieldGroup>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={generateGreeting.submitting || value.agentName.trim().length === 0}
+                    onClick={() => generateGreeting.submit(async () => {
+                      const result = await adminEndpoints.generateTenantGreeting({agentName: value.agentName}, activeTenantId);
+                      setDraft({...value, greetingReply: result.greetingReply});
+                      return result;
+                    })}
+                  >
+                    {generateGreeting.submitting ? "生成中..." : "AI 生成问候语"}
+                  </Button>
+                  {generateGreeting.error ? <span className="text-xs text-destructive">{generateGreeting.error.message}</span> : null}
+                </div>
                 <FieldGroup label="身份回复模板" helper="支持 {{agentName}}，例如：我是{{agentName}}。">
                   <Input
                     value={value.identityReplyTemplate}
@@ -296,7 +318,9 @@ export function TenantTestPage() {
                 <div className="flex items-center gap-2">
                   <Button
                     variant="primary"
-                    disabled={save.submitting}
+                    disabled={save.submitting || value.agentName.trim().length === 0 ||
+                      !value.identityReplyTemplate.includes("{{agentName}}") ||
+                      !value.greetingReply.includes(value.agentName.trim())}
                     onClick={() => save.submit(async () => {
                       const result = await adminEndpoints.putTenantDialogueSettings(value, activeTenantId);
                       setDraft(result);
@@ -308,6 +332,9 @@ export function TenantTestPage() {
                   </Button>
                   {save.result ? <Badge variant="success">已保存</Badge> : null}
                   {save.error ? <span className="text-xs text-destructive">{save.error.message}</span> : null}
+                  {value.agentName.trim().length > 0 && !value.greetingReply.includes(value.agentName.trim())
+                    ? <span className="text-xs text-destructive">问候语必须包含完整机器人身份</span>
+                    : null}
                 </div>
                 <p className="text-xs text-muted-foreground">当前租户：{value.tenantId} · 最近更新：{value.updatedAt}</p>
               </CardContent>

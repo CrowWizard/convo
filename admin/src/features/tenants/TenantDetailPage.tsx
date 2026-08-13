@@ -41,7 +41,7 @@ function CreateTenantView({ onCreated }: { onCreated: (id: string) => void }) {
           <Button variant="primary" size="sm" disabled={!name || !slug || create.submitting}
             onClick={async () => {
               const res = await create.submit(() => adminEndpoints.postTenant({
-                name, slug, status: "active", envJson: {}, flowOverrides: [], adapterBinding: "intento", llmProviderId: null, knowledgeProviderId: null
+                name, slug, status: "active", envJson: {}, flowOverrides: [], adapterBinding: "intento"
               }));
               if (res) onCreated(res.id);
             }}>
@@ -108,7 +108,7 @@ function TenantEditView({ id }: { id: string }) {
             <Card>
               <CardHeader>
                 <CardTitle>健康检查</CardTitle>
-                <CardDescription>当前只验证租户存在和无副作用 dry-run，不会真实发送消息。</CardDescription>
+                <CardDescription>无副作用检查身份、已发布 Flow/Intent、Tool Schema 和平台 LLM 配置。</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
                 <Button variant="primary" size="sm" disabled={test.submitting}
@@ -130,7 +130,7 @@ function TenantEditView({ id }: { id: string }) {
             <Card className="lg:col-span-2">
               <CardHeader>
                 <CardTitle>高级设置</CardTitle>
-                <CardDescription>仅在需要调试运行策略时使用。Provider 和 Channel 配置请到独立页面维护。</CardDescription>
+                <CardDescription>仅在需要调试运行策略时使用。平台 LLM 由总 Admin 统一维护。</CardDescription>
               </CardHeader>
               <CardContent>
                 <details className="rounded-lg border border-border p-4">
@@ -165,7 +165,7 @@ function TenantEditView({ id }: { id: string }) {
                       </Button>
                     </div>
 
-                    <FieldGroup label="高级变量" helper="明文保存。不要填写密钥；敏感配置请使用 Provider 或 Channels 页面。">
+                    <FieldGroup label="高级变量" helper="明文保存。不要填写密钥；敏感配置使用部署 Secret 或渠道凭证配置。">
                       <Textarea rows={6} className="resize-y font-mono text-xs"
                         value={JSON.stringify(t.envJson, null, 2)}
                         onChange={(e) => { try { setDetail({ ...t, envJson: JSON.parse(e.target.value) }); } catch { /* keep */ } }}
@@ -178,7 +178,7 @@ function TenantEditView({ id }: { id: string }) {
 
             <div className="flex items-center gap-2">
               <Button variant="primary" size="md" disabled={!detail || save.submitting}
-                onClick={() => { if (detail) void save.submit(() => adminEndpoints.putTenant(t.id, { name: t.name, slug: t.slug, status: t.status, envJson: t.envJson, flowOverrides: t.flowOverrides, adapterBinding: t.adapterBinding, llmProviderId: t.llmProviderId, knowledgeProviderId: t.knowledgeProviderId })); }}>
+                onClick={() => { if (detail) void save.submit(() => adminEndpoints.putTenant(t.id, { name: t.name, slug: t.slug, status: t.status, envJson: t.envJson, flowOverrides: t.flowOverrides, adapterBinding: t.adapterBinding })); }}>
                 <Save size={14} /> {save.submitting ? "保存中…" : "保存租户配置"}
               </Button>
               {save.result ? <Badge variant="success">已保存</Badge> : null}

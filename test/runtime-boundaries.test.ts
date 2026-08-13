@@ -7,7 +7,7 @@ import { InMemoryUserStore } from "../src/storage/postgres/user-store.js";
 import { InMemorySessionStore } from "../src/storage/redis/session-store.js";
 import { ContextBuilder } from "../src/runtime/context-builder.js";
 import { createRuntimeContext, createSessionState } from "../src/runtime/runtime-context.js";
-import { TenantNotActiveError } from "../src/runtime/runtime-errors.js";
+import { SessionUserMismatchError, TenantNotActiveError } from "../src/runtime/runtime-errors.js";
 import { ResponseRenderer } from "../src/runtime/response-renderer.js";
 import { EventRecorder } from "../src/runtime/event-recorder.js";
 import { ActionExecutor } from "../src/runtime/action-executor.js";
@@ -35,6 +35,16 @@ describe("Runtime pipeline boundaries", () => {
 
     expect(context.session.id).toBe(incoming.sessionId);
     expect(context.temp.userSignal?.signals).toEqual(expect.arrayContaining(["price_objection"]));
+  });
+
+  it("rejects a session reused by another user", async () => {
+    const sessions = new InMemorySessionStore();
+    const original = createSessionState(message("首次", { userId: "user-a", sessionId: "shared-session" }));
+    await sessions.saveSession(original);
+
+    await expect(new ContextBuilder({ sessions, users: new InMemoryUserStore() }).build(
+      message("继续", { userId: "user-b", sessionId: "shared-session" })
+    )).rejects.toBeInstanceOf(SessionUserMismatchError);
   });
 
   it("does not query dialogue without a valid conversation id", async () => {
@@ -207,6 +217,44 @@ describe("Runtime pipeline boundaries", () => {
 
     await expect(builder.build(incoming)).rejects.toBeInstanceOf(TenantNotActiveError);
     await expect(sessions.loadSession("missing-tenant", incoming.sessionId)).resolves.toBeUndefined();
+  });
+
+  it("uses the production tenant intent adapter for side-effect-free recognition", async () => {
+    const store = new InMemoryTenantConfigStore();
+    store.tenants.set("tenant-1", {
+      id: "tenant-1",
+      name: "测试租户",
+      status: "active",
+      settings: {adapterBinding: "rule", businessContext: "测试业务"}
+    });
+    store.intents.set("tenant-1", {
+      tenantId: "tenant-1",
+      version: 1,
+      projectDescription: "测试业务",
+      publishedAt: new Date(),
+      intents: [{
+        intentCode: "service_price_inquiry",
+        name: "价格咨询",
+        description: "询问价格",
+        keywords: ["收费"],
+        examples: ["怎么收费"],
+        dataAttributes: []
+      }]
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const resolver = new StoreBackedTenantRuntimeConfigResolver(store, {
+      intentoModel: "configured-model",
+      intentoApiKey: "configured-key"
+    });
+
+    await expect(resolver.recognizeIntent("tenant-1", "怎么收费")).resolves.toMatchObject({
+      intent: "service_price_inquiry",
+      confidence: 0.95,
+      source: "rule"
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("renders templates, slot placeholders and safe tool reply decisions", () => {

@@ -1,5 +1,18 @@
 # Human Conversation Policy Runtime 修改计划
 
+> 状态：已完成并归档。User Signal、Conversation Rhythm、SlotPolicy、Price Negotiation、Handoff 双层冻结、
+> Safety/HumanStyle Renderer、Skill lifecycle、5 个 Conversation Skills、PolicyDecision 扩展和多轮行为测试均已落地。
+>
+> 最终执行语义：`skip_slot` 仅允许 `required=false && canSkip=true` 且 Flow 明确存在 next State，执行器会重新
+> 校验当前 Flow/state/slot/next 后推进，不伪造 Slot；Rhythm 会真实约束 Skill 和普通回复的句数/问题数，并
+> 删除超限问题语义而非机械替换问号；Pending Handoff 可白名单记录数量、颜色、规格，支持肯定、纠正、否定和
+> 跨轮撤销，但不写报价 Slot、不调用 Tool、不产生商业结论；Price/Trust/Empathy lifecycle 已统一参与 Skill
+> eligibility，Price 退出后仅由明确 re-entry Signal 恢复，Trust 可由规则 Signal 或正式 Intent Adapter 恢复。
+>
+> 独立 QA 三轮复核发现并关闭必填 Slot 跳过、Skill bounds 绕过、Handoff 否定事实、回复尾随残句、Trust
+> 永久挂起和 Price Intent 提前重入等问题。最终后端/Admin 类型检查、Admin 生产构建、93 项定向行为测试、
+> 301 项全量测试和 8 项真实 PostgreSQL/Redis 集成测试通过，0 失败；集成测试数据已清理。
+
 ## 目标
 
 在不推翻现有 `CommercialEvidence`、Flow/FSM、ToolPolicy、Skill 仲裁和商业安全约束的前提下，把当前偏“Commercial Safety Runtime”的实现升级为更完整的“Human Conversation Policy Runtime”。
