@@ -7,6 +7,7 @@ import type {
 } from './intento-types.js';
 import {IRSOutputSchema} from './intento-types.js';
 import {buildIRSPrompt, buildQueryExpansionPrompt} from './intento-prompt.js';
+import {streamOpenAIResponse, type OpenAIJsonSchemaFormat} from '../llm/openai-responses-client.js';
 
 function extractFirstJsonObject(text: string): unknown | null {
   for (let i = 0; i < text.length; i++) {
@@ -54,47 +55,170 @@ function extractFirstJsonObject(text: string): unknown | null {
 
 async function callOpenAI(
   config: IntentoConfig,
-  prompt: string
+  prompt: string,
+  format: OpenAIJsonSchemaFormat
 ): Promise<string> {
   const baseURL = config.baseURL ?? 'https://api.openai.com/v1';
-  const url = `${baseURL.replace(/\/+$/, '')}/chat/completions`;
-  const apiKey = config.apiKey ?? '';
-
-  const body = {
+  const url = `${baseURL.replace(/\/+$/, '')}/responses`;
+  const request = {
     model: config.model,
-    messages: [{ role: 'user', content: prompt }],
+    input: prompt,
+    text: {format},
+    ...(config.temperature === undefined ? {} : {temperature: config.temperature}),
   };
 
   console.log('[Intento] 请求:', url, 'model:', config.model);
-
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (apiKey.length > 0) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
-
-  const rawText = await response.text();
-  console.log('[Intento] 原始响应状态:', response.status);
-  console.log('[Intento] 原始响应:', rawText.slice(0, 500));
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}: ${rawText.slice(0, 200)}`);
-  }
-
-  const json = JSON.parse(rawText) as {
-    choices: Array<{ message: { content: string } }>;
+  const clientConfig = {
+    ...(config.baseURL === undefined ? {} : {baseURL: config.baseURL}),
+    ...(config.apiKey === undefined ? {} : {apiKey: config.apiKey}),
+    ...(config.timeoutMs === undefined ? {} : {timeoutMs: config.timeoutMs}),
   };
+  const text = await streamOpenAIResponse(clientConfig, request);
+  console.log('[Intento] 流式响应完成，长度:', text.length);
+  return text;
+}
 
-  return json.choices[0]?.message?.content ?? '';
+function createIRSResponseFormat(intents: IntentDefinition[]): OpenAIJsonSchemaFormat {
+  const dataProperties: Record<string, Record<string, unknown>> = {};
+  const attributeTypes = new Map<string, string>();
+
+  for (const intent of intents) {
+    for (const attribute of intent.dataAttributes) {
+      const normalizedType = normalizeAttributeType(attribute.type);
+      if (!SUPPORTED_ATTRIBUTE_TYPES.has(normalizedType)) {
+        throw new Error(`不支持的 Slot 类型: ${attribute.id}=${attribute.type}`);
+      }
+      const existingType = attributeTypes.get(attribute.id);
+
+      if (existingType !== undefined && existingType !== normalizedType) {
+        throw new Error(`Slot 类型冲突: ${attribute.id} 同时声明为 ${existingType} 和 ${normalizedType}`);
+      }
+
+      attributeTypes.set(attribute.id, normalizedType);
+      dataProperties[attribute.id] = createNullableAttributeSchema(normalizedType);
+    }
+  }
+  const intentCodes = intents.map((intent) => intent.intentCode);
+  const attributeIds = Object.keys(dataProperties);
+
+  return {
+    type: 'json_schema',
+    name: 'intent_recognition',
+    strict: true,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['code', 'output'],
+      properties: {
+        code: {enum: ['intent-recognized', 'need-more-info', 'intent-not-recognized']},
+        output: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['intent_code', 'data', 'reply_hint', 'reply_hint_slot', 'missing_data', 'message'],
+          properties: {
+            intent_code: {enum: [...intentCodes, null]},
+            data: {
+              type: ['object', 'null'],
+              additionalProperties: false,
+              required: Object.keys(dataProperties),
+              properties: dataProperties,
+            },
+            reply_hint: {type: ['string', 'null']},
+            reply_hint_slot: {enum: [...attributeIds, null]},
+            missing_data: attributeIds.length === 0
+              ? {type: ['array', 'null'], items: {type: 'string'}, maxItems: 0}
+              : {type: ['array', 'null'], items: {enum: attributeIds}},
+            message: {type: ['string', 'null']},
+          },
+        },
+      },
+    },
+  };
+}
+
+function createNullableAttributeSchema(type: string): Record<string, unknown> {
+  const normalizedType = normalizeAttributeType(type);
+  if (normalizedType === 'integer') return {type: ['integer', 'null']};
+  if (normalizedType === 'number') return {type: ['number', 'null']};
+  if (normalizedType === 'boolean') return {type: ['boolean', 'null']};
+  if (normalizedType === 'array') return {type: ['array', 'null'], items: {type: 'string'}};
+  return {type: ['string', 'null']};
+}
+
+function normalizeAttributeType(type: string): string {
+  return type.trim().toLowerCase();
+}
+
+const SUPPORTED_ATTRIBUTE_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'array']);
+
+const QUERY_EXPANSION_FORMAT: OpenAIJsonSchemaFormat = {
+  type: 'json_schema',
+  name: 'query_expansion',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['code', 'output'],
+    properties: {
+      code: {enum: ['success', 'error']},
+      output: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['query', 'message'],
+        properties: {
+          query: {type: ['string', 'null']},
+          message: {type: ['string', 'null']},
+        },
+      },
+    },
+  },
+};
+
+function normalizeIRSResponse(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  const response = value as {code?: string; output?: Record<string, unknown>};
+  const output = response.output;
+  if (output === undefined) return value;
+
+  if (response.code === 'intent-recognized') {
+    const data = typeof output.data === 'object' && output.data !== null
+      ? Object.fromEntries(Object.entries(output.data).filter(([, item]) => item !== null))
+      : {};
+    return {
+      code: response.code,
+      output: {
+        intent_code: output.intent_code,
+        data,
+        ...(output.reply_hint === null ? {} : {reply_hint: output.reply_hint}),
+        ...(output.reply_hint_slot === null ? {} : {reply_hint_slot: output.reply_hint_slot}),
+      },
+    };
+  }
+
+  if (response.code === 'need-more-info') {
+    return {code: response.code, output: {data: {missing_data: output.missing_data}}};
+  }
+
+  if (response.code === 'intent-not-recognized') {
+    return {code: response.code, output: {message: output.message}};
+  }
+
+  return value;
+}
+
+function isConfiguredIRSOutput(value: z.infer<typeof IRSOutputSchema>, intents: IntentDefinition[]): boolean {
+  if (value.code !== 'intent-recognized') return true;
+  const intent = intents.find((item) => item.intentCode === value.output.intent_code);
+  if (intent === undefined) return false;
+  const allowedSlots = new Set(intent.dataAttributes.map((attribute) => attribute.id));
+  if (Object.keys(value.output.data).some((slot) => !allowedSlots.has(slot))) return false;
+  if (value.output.reply_hint_slot === undefined) return true;
+  return allowedSlots.has(value.output.reply_hint_slot);
 }
 
 export class Intento {
   private config: IntentoConfig;
+  private readonly responseFormat: OpenAIJsonSchemaFormat;
 
   constructor(config: IntentoConfig) {
     if (!config.projectDescription || config.projectDescription.trim() === '') {
@@ -108,6 +232,7 @@ export class Intento {
     }
 
     this.config = config;
+    this.responseFormat = createIRSResponseFormat(config.intents);
   }
 
   async recognize(userInput: string, currentSlots?: Record<string, unknown>): Promise<IRSResult> {
@@ -141,15 +266,15 @@ export class Intento {
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const text = await callOpenAI(this.config, prompt);
+        const text = await callOpenAI(this.config, prompt, this.responseFormat);
 
         console.log('[Intento] LLM 输出:', text.slice(0, 300));
 
         const jsonObj = extractFirstJsonObject(text);
 
         if (jsonObj !== null) {
-          const parsed = IRSOutputSchema.safeParse(jsonObj);
-          if (parsed.success) {
+          const parsed = IRSOutputSchema.safeParse(normalizeIRSResponse(jsonObj));
+          if (parsed.success && isConfiguredIRSOutput(parsed.data, this.config.intents)) {
             console.log('[Intento] 解析成功:', JSON.stringify(parsed.data));
             return {
               success: true,
@@ -157,7 +282,7 @@ export class Intento {
               ...(expansionFailed ? {warning: 'query expansion 失败，使用原始输入'} : {}),
             };
           }
-          console.log('[Intento] 输出校验失败:', parsed.error.message);
+          console.log('[Intento] 输出校验失败:', parsed.success ? 'intent 或 slot 未在当前配置中' : parsed.error.message);
         }
 
         if (attempt === maxAttempts) {
@@ -194,7 +319,7 @@ export class Intento {
         userInput
       );
 
-      const text = await callOpenAI(this.config, prompt);
+      const text = await callOpenAI(this.config, prompt, QUERY_EXPANSION_FORMAT);
       const jsonObj = extractFirstJsonObject(text) as Record<string, unknown> | null;
 
       if (jsonObj === null) {

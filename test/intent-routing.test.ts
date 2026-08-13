@@ -51,26 +51,34 @@ describe("intent routing", () => {
   it("promotes specific rule candidate when Intento returns broad service inquiry", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => new Response(JSON.stringify({
-      choices: [{
-        message: {
-          content: JSON.stringify({
-            code: "intent-recognized",
-            output: {
-              intent_code: "service_inquiry",
-              data: {},
-              reply_hint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？",
-              reply_hint_slot: "area_size"
-            }
-          })
+      status: "completed",
+      output_text: JSON.stringify({
+        code: "intent-recognized",
+        output: {
+          intent_code: "service_inquiry",
+          data: {},
+          reply_hint: "亲，我们提供上门灭蟑螂服务的，方便告诉我大概多大面积吗？",
+          reply_hint_slot: "area_size",
+          missing_data: null,
+          message: null
         }
-      }]
+      })
     }), { status: 200 }) as typeof originalFetch extends (...args: unknown[]) => infer R ? R : never;
 
     try {
       const adapter = new IntentoAdapter({
         projectDescription: "除虫上门服务",
         intents: [
-          intentDefinition("service_inquiry", ["可以上门服务", "家里有蟑螂怎么办"]),
+          {
+            ...intentDefinition("service_inquiry", ["可以上门服务", "家里有蟑螂怎么办"]),
+            dataAttributes: [{
+              id: "area_size",
+              name: "服务面积",
+              description: "需要处理的面积",
+              type: "string",
+              required: true
+            }]
+          },
           intentDefinition("service_price_inquiry", ["收费", "多少钱", "怎么收费"])
         ],
         model: "test-model",
@@ -90,6 +98,29 @@ describe("intent routing", () => {
         "service_price_inquiry",
         "service_inquiry"
       ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("falls back to rule recognition when Responses API fails", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response("unsupported endpoint", { status: 404 }) as
+      typeof originalFetch extends (...args: unknown[]) => infer R ? R : never;
+
+    try {
+      const adapter = new IntentoAdapter({
+        projectDescription: "除虫上门服务",
+        intents: [intentDefinition("service_price_inquiry", ["收费", "多少钱", "怎么收费"])],
+        model: "test-model",
+        apiKey: "test-key"
+      });
+
+      await expect(adapter.recognize("怎么收费")).resolves.toMatchObject({
+        intent: "service_price_inquiry",
+        confidence: 0.95
+      });
+      await expect(adapter.recognize("怎么")).resolves.toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }

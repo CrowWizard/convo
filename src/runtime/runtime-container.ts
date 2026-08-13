@@ -1,5 +1,5 @@
 import { DefaultAgentRuntime } from "../agent/default-agent-runtime.js";
-import { OpenAICompatibleCustomerChatProvider } from "../agent/customer-chat-provider.js";
+import { OpenAIResponsesCustomerChatProvider } from "../agent/customer-chat-provider.js";
 import { InMemoryProductCatalog } from "../catalog/in-memory-product-catalog.js";
 import type { ProductCatalog } from "../catalog/product-catalog.js";
 import { PostgresProductCatalog } from "../catalog/postgres-product-catalog.js";
@@ -101,13 +101,13 @@ function createToolOutputMappings(): ToolOutputMapping[] {
   ];
 }
 
-function createCustomerChatProvider(env: AppEnv): OpenAICompatibleCustomerChatProvider | undefined {
+function createCustomerChatProvider(env: AppEnv): OpenAIResponsesCustomerChatProvider | undefined {
   if (!env.CUSTOMER_CHAT_MODEL || !env.CUSTOMER_CHAT_API_KEY) {
     console.log("[CustomerChat] 未完整配置，使用售前客服固定兜底话术");
     return undefined;
   }
 
-  const config: ConstructorParameters<typeof OpenAICompatibleCustomerChatProvider>[0] = {
+  const config: ConstructorParameters<typeof OpenAIResponsesCustomerChatProvider>[0] = {
     model: env.CUSTOMER_CHAT_MODEL,
     apiKey: env.CUSTOMER_CHAT_API_KEY,
     timeoutMs: env.CUSTOMER_CHAT_TIMEOUT_MS,
@@ -118,5 +118,5 @@ function createCustomerChatProvider(env: AppEnv): OpenAICompatibleCustomerChatPr
     config.baseURL = env.CUSTOMER_CHAT_BASE_URL;
   }
 
-  return new OpenAICompatibleCustomerChatProvider(config);
+  return new OpenAIResponsesCustomerChatProvider(config);
 }

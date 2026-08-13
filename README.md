@@ -38,19 +38,23 @@ Channel/API -> RuntimeService -> AgentRuntime -> AgentPlan
 PORT=3000
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/convo
 REDIS_URL=redis://localhost:6379
-INTENTO_ENDPOINT=
+INTENTO_MODEL=gpt-4o-mini
+INTENTO_BASE_URL=https://api.openai.com/v1
 INTENTO_API_KEY=
 FLOW_DIRECTORY=flows
 CONVERSATION_SKILL_DIRECTORY=conversation-skills
-LLM_PROVIDER=none
-LLM_ENDPOINT=
-LLM_API_KEY=
-LLM_MODEL=
-LLM_TIMEOUT_MS=10000
+CUSTOMER_CHAT_MODEL=
+CUSTOMER_CHAT_BASE_URL=https://api.openai.com/v1
+CUSTOMER_CHAT_API_KEY=
+CUSTOMER_CHAT_TIMEOUT_MS=10000
 ```
 
-`INTENTO_ENDPOINT` 留空时使用 `RuleBasedIntentRecognitionAdapter`，便于本地验证。
-`LLM_PROVIDER=none` 时仅使用规则槽位提取；设置为 `http` 且提供 `LLM_ENDPOINT` 后启用通用 HTTP LLM 槽位提取。
+`INTENTO_MODEL` 或 `INTENTO_API_KEY` 未配置时使用
+`RuleBasedIntentRecognitionAdapter`。Intento 调用失败时也会使用本轮已有的规则识别结果。
+
+`INTENTO_BASE_URL` 和 `CUSTOMER_CHAT_BASE_URL` 是可选 API 根地址，留空时使用 `https://api.openai.com/v1`，
+不能包含末尾的 `/responses`。对应服务必须接受 OpenAI Responses API 的 `stream=true` 请求；Intento 还要求支持
+`text.format.type=json_schema` 和 strict JSON Schema。仅兼容 `/chat/completions` 的网关无法用于这两项配置。
 
 ## 安装与运行
 
@@ -317,59 +321,6 @@ Tool 结果和商业证据只存于单轮
 - Skill 确定性回复每轮最多一个问题、最多两句话；已有问题时不会追加客户姓氏问题。
 - 回复不得暴露 Skill、Action、评分或内部推理。
 - 缺少业务数据时禁止推测价格、优惠、库存、资质或保证。
-
-## 配置 LLM Slot Provider
-
-当前 LLM 只用于 Slot Extraction，不直接接管 Agent 决策，也不绑定任何具体模型 SDK。
-
-启用通用 HTTP Provider：
-
-```env
-LLM_PROVIDER=http
-LLM_ENDPOINT=https://your-llm-gateway.example.com/slots
-LLM_API_KEY=your-token
-LLM_MODEL=your-model-name
-LLM_TIMEOUT_MS=10000
-```
-
-Runtime 会向 `LLM_ENDPOINT` 发送：
-
-```json
-{
-  "task": "slot_extraction",
-  "text": "用户原始输入",
-  "requiredSlots": ["orderId", "email"],
-  "model": "your-model-name",
-  "outputSchema": {
-    "slots": {
-      "orderId": "unknown",
-      "email": "unknown"
-    }
-  }
-}
-```
-
-Provider 可以返回：
-
-```json
-{
-  "slots": {
-    "orderId": "AB-12345",
-    "email": "user@example.com"
-  }
-}
-```
-
-也可以直接返回槽位对象：
-
-```json
-{
-  "orderId": "AB-12345",
-  "email": "user@example.com"
-}
-```
-
-请求失败、超时、非 2xx 或响应结构不合法时，LLM 提取会降级为空结果，规则提取和 Agent 流程不会被外部服务阻断。
 
 ## 扩展 Knowledge Provider
 

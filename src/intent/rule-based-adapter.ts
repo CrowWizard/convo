@@ -56,12 +56,18 @@ function scoreIntent(normalizedText: string, intent: RuleIntentDefinition): numb
   const keywords = [...intent.keywords, ...intent.examples, intent.name]
     .map(normalizeText)
     .filter((value) => value.length > 0);
+  let keywordScore = 0;
 
   for (const keyword of keywords) {
-    if (normalizedText === keyword) return 0.95;
-    if (normalizedText.includes(keyword) || keyword.includes(normalizedText)) return keyword.length >= 2 ? 0.9 : 0;
-    if (longestCommonSubstringLength(normalizedText, keyword) >= 4) return 0.75;
+    if (normalizedText === keyword) keywordScore = Math.max(keywordScore, 0.95);
+    else if (normalizedText.includes(keyword) || keyword.includes(normalizedText)) {
+      keywordScore = Math.max(keywordScore, keyword.length >= 2 ? 0.9 : 0);
+    } else if (longestCommonSubstringLength(normalizedText, keyword) >= 4) {
+      keywordScore = Math.max(keywordScore, 0.75);
+    }
   }
+
+  if (keywordScore > 0) return keywordScore;
 
   const descriptionWords = tokenize(intent.description);
   const inputWords = tokenize(normalizedText);

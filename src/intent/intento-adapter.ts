@@ -59,7 +59,7 @@ export class IntentoAdapter implements IntentRecognitionAdapter {
 
       if (!result.success || !result.output) {
         console.log("[IntentoAdapter] recognize 失败:", result.error ?? "无输出");
-        return undefined;
+        return ruleResult !== undefined && ruleResult.confidence >= 0.95 ? ruleResult : undefined;
       }
 
       if (result.output.code === "intent-recognized") {

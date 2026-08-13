@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Intento, type IntentDefinition } from "../src/intent/intento.js";
 import { IntentRecognizedOutputSchema } from "../src/intent/intento-types.js";
 
@@ -48,7 +48,186 @@ const sampleIntents: IntentDefinition[] = [
   },
 ];
 
+function streamingResponse(text: string): Response {
+  const encoder = new TextEncoder();
+  const middle = Math.floor(text.length / 2);
+  const events = [text.slice(0, middle), text.slice(middle)].map((delta) =>
+    `data: ${JSON.stringify({ type: "response.output_text.delta", delta })}\n\n`
+  ).join("") + `data: ${JSON.stringify({ type: "response.completed" })}\n\n`;
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(events.slice(0, 17)));
+      controller.enqueue(encoder.encode(events.slice(17)));
+      controller.close();
+    }
+  }), { headers: { "Content-Type": "text/event-stream" } });
+}
+
 describe("Intento Library", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe("Responses API 结构化流式输出", () => {
+    it("使用 strict JSON Schema 并解析 SSE 增量", async () => {
+      const responsePayload = JSON.stringify({
+        code: "intent-recognized",
+        output: {
+          intent_code: "add-item",
+          data: {item_name: "pen", item_quantity: 5, item_quantity_unit: null},
+          reply_hint: "请问数量单位是什么？",
+          reply_hint_slot: "item_quantity_unit",
+          missing_data: null,
+          message: null
+        }
+      });
+      const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+        streamingResponse(responsePayload));
+      vi.stubGlobal("fetch", fetchMock);
+      const intento = new Intento({
+        projectDescription: "Inventory App",
+        intents: sampleIntents,
+        model: "test-model",
+        baseURL: "https://model.test/v1"
+      });
+
+      const result = await intento.recognize("Add 5 pens");
+
+      expect(result.success).toBe(true);
+      expect(result.output).toEqual({
+        code: "intent-recognized",
+        output: {
+          intent_code: "add-item",
+          data: {item_name: "pen", item_quantity: 5},
+          reply_hint: "请问数量单位是什么？",
+          reply_hint_slot: "item_quantity_unit"
+        }
+      });
+      expect(fetchMock.mock.calls[0]?.[0]).toBe("https://model.test/v1/responses");
+      const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+      const body = JSON.parse(String(request.body)) as {
+        stream: boolean;
+        text: {format: {type: string; strict: boolean; schema: Record<string, unknown>}};
+      };
+      expect(body.stream).toBe(true);
+      expect(body.text.format.type).toBe("json_schema");
+      expect(body.text.format.strict).toBe(true);
+      expect(body.text.format.schema).toMatchObject({type: "object", additionalProperties: false});
+    });
+
+    it("query expansion 使用独立 strict Schema", async () => {
+      const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+        streamingResponse(JSON.stringify({
+          code: "success",
+          output: {query: "Add 5 pens", message: null}
+        })));
+      vi.stubGlobal("fetch", fetchMock);
+      const intento = new Intento({
+        projectDescription: "Inventory App",
+        intents: sampleIntents,
+        model: "test-model",
+        features: {queryExpansion: true}
+      });
+
+      const result = await intento.expandQuery("Add five pens");
+
+      expect(result).toEqual({success: true, query: "Add 5 pens"});
+      const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+      const body = JSON.parse(String(request.body)) as {text: {format: {name: string; strict: boolean}}};
+      expect(body.text.format).toMatchObject({name: "query_expansion", strict: true});
+    });
+  });
+
+  describe("Schema 配置校验", () => {
+    it("拒绝同名 Slot 的冲突类型", () => {
+      const conflictingIntents: IntentDefinition[] = [
+        {...sampleIntents[0]!, dataAttributes: [
+          {id: "quantity", name: "Quantity", description: "Quantity", type: "integer", required: true}
+        ]},
+        {...sampleIntents[1]!, dataAttributes: [
+          {id: "quantity", name: "Quantity", description: "Quantity", type: "string", required: true}
+        ]}
+      ];
+
+      expect(() => new Intento({
+        projectDescription: "Inventory App",
+        intents: conflictingIntents,
+        model: "test-model"
+      })).toThrow("Slot 类型冲突: quantity 同时声明为 integer 和 string");
+    });
+
+    it("拒绝未知 Slot 类型", () => {
+      expect(() => new Intento({
+        projectDescription: "Inventory App",
+        intents: [{...sampleIntents[0]!, dataAttributes: [
+          {id: "quantity", name: "Quantity", description: "Quantity", type: "interger", required: true}
+        ]}],
+        model: "test-model"
+      })).toThrow("不支持的 Slot 类型: quantity=interger");
+    });
+
+    it("无 Slot Intent 生成合法的空 missing_data Schema", async () => {
+      const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+        streamingResponse(JSON.stringify({
+          code: "intent-recognized",
+          output: {
+            intent_code: "greeting",
+            data: {},
+            reply_hint: null,
+            reply_hint_slot: null,
+            missing_data: null,
+            message: null
+          }
+        })));
+      vi.stubGlobal("fetch", fetchMock);
+      const intento = new Intento({
+        projectDescription: "Greeting App",
+        intents: [{...sampleIntents[0]!, intentCode: "greeting", dataAttributes: []}],
+        model: "test-model"
+      });
+
+      await expect(intento.recognize("hello")).resolves.toMatchObject({success: true});
+      const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+      const body = JSON.parse(String(request.body)) as {
+        text: {format: {schema: {properties: {output: {properties: {missing_data: unknown}}}}}};
+      };
+      expect(body.text.format.schema.properties.output.properties.missing_data).toEqual({
+        type: ["array", "null"],
+        items: {type: "string"},
+        maxItems: 0
+      });
+    });
+
+    it("拒绝不属于识别 Intent 的非空 Slot", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => streamingResponse(JSON.stringify({
+        code: "intent-recognized",
+        output: {
+          intent_code: "add-item",
+          data: {item_name: null, item_quantity: null, item_quantity_unit: null, unrelated: "bad"},
+          reply_hint: null,
+          reply_hint_slot: null,
+          missing_data: null,
+          message: null
+        }
+      }))));
+      const intento = new Intento({
+        projectDescription: "Inventory App",
+        intents: [sampleIntents[0]!, {
+          ...sampleIntents[1]!,
+          dataAttributes: [
+            {id: "unrelated", name: "Unrelated", description: "Other intent slot", type: "string", required: true}
+          ]
+        }],
+        model: "test-model"
+      });
+
+      await expect(intento.recognize("Add item")).resolves.toMatchObject({
+        success: false,
+        error: "输出校验失败"
+      });
+    });
+  });
+
   describe("reply_hint 契约", () => {
     const baseOutput = {
       code: "intent-recognized" as const,

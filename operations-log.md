@@ -64,3 +64,24 @@
 - 2026-08-13：执行 `pnpm build`、`pnpm test:run` 和 `git diff --check`；构建通过，27 个测试文件共 256 项测试通过，差异检查通过。
 - 2026-08-13：QA 复核发现租户 Flow 动态 `slotPolicy.sensitivity=high` 未纳入自由回复状态摘要过滤；已接入 FlowRegistry 敏感字段集合并新增回归测试。
 - 2026-08-13：执行上下文定向测试、`pnpm build` 和 `git diff --check`；27 项定向测试、构建和差异检查通过。
+- 2026-08-13：审查 LLM 调用链，确认 Intento 与 CustomerChat 原先均直接使用 Chat Completions、未配置
+  `response_format=json_object` 且未使用 Streaming；管理端 LLM Slot Provider 仅为未接入运行时的 dry-run 配置。
+- 2026-08-13：新增共享 OpenAI Responses API 客户端，将实际 LLM 调用迁移到 `/responses` 与 SSE Streaming；
+  Intento 使用动态 strict JSON Schema，并保留 Zod 二次业务校验，CustomerChat 保持现有完整文本回复契约。
+- 2026-08-13：新增 Responses 请求、JSON Schema 和跨 chunk SSE 拼接测试；执行 `pnpm build`、LLM 定向测试与
+  `git diff --check` 均通过。全量 258 项用例逻辑通过；Vitest 默认 forks 在套件末尾出现 worker 异常退出，
+  threads 降级亦触发 Node SIGSEGV，未完成的 2 个文件已分别运行并通过。
+- 2026-08-13：根据独立 QA 复核补充 `response.incomplete` 拒绝处理，避免发送截断文本；Intento 不再隐式新增
+  10 秒超时，并将 strict Schema 与本地校验收紧到当前配置的 intent code 和 slot ID。
+- 2026-08-13：完成 Responses API 兼容收敛：CustomerChat Provider 改为明确的 Responses 命名且默认不发送
+  `temperature`；Intento 调用失败时返回已计算的 RuleBased 结果，并在初始化时拒绝同名 Slot 的类型冲突。
+- 2026-08-13：补充 HTTP 错误、failed/incomplete、空流、CRLF、UTF-8 跨 chunk、非流式嵌套输出、Query
+  Expansion strict Schema 和规则降级测试；同步修正环境变量示例与 Responses API 网关能力说明。
+- 2026-08-13：执行 `pnpm build`、`pnpm test:run` 和 `git diff --check`；构建通过，28 个测试文件共
+  270 项测试全部通过，差异格式检查通过。
+- 2026-08-13：根据第二轮独立 QA 复核，要求 SSE 必须收到 `response.completed`，并校验非流式 failed/incomplete
+  状态；修复零 Slot Schema、未知 Slot 类型和跨 Intent Slot 污染，规则故障降级仅接受 0.95 精确命中。
+- 2026-08-13：清理 README 中未接入运行时的旧 `LLM_*` 配置说明并纠正 BASE_URL 可选语义；再次执行
+  `pnpm build`、`pnpm test:run` 和 `git diff --check`，28 个测试文件共 274 项测试全部通过。
+- 2026-08-13：最终收紧非流式 Responses 响应，仅接受 `status=completed`；修正文档中的 Intento 启用条件与
+  stream 请求能力描述。最终构建、差异检查通过，28 个测试文件共 277 项测试全部通过。

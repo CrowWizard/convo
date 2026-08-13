@@ -81,6 +81,7 @@ export type IntentoConfig = {
   model: string;
   baseURL?: string;
   apiKey?: string;
+  timeoutMs?: number;
   temperature?: number;
   maxAttempts?: number;
   features?: {

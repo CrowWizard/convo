@@ -1,5 +1,6 @@
 import type { RuntimeContext } from "../runtime/runtime-context.js";
 import type { PolicyDecision } from "../policy/policy-decision.js";
+import { streamOpenAIResponse } from "../llm/openai-responses-client.js";
 
 export type CustomerChatProvider = {
   reply(text: string, context: RuntimeContext, agent?: CustomerChatAgent): Promise<string | undefined>;
@@ -12,7 +13,7 @@ export type CustomerChatAgent = {
   policy?: PolicyDecision | undefined;
 };
 
-export type OpenAICompatibleCustomerChatConfig = {
+export type OpenAIResponsesCustomerChatConfig = {
   model: string;
   baseURL?: string;
   apiKey?: string;
@@ -67,41 +68,18 @@ function formatPolicyPrompt(policy: PolicyDecision): string {
   ].filter((line): line is string => line !== undefined).join("\n");
 }
 
-export class OpenAICompatibleCustomerChatProvider implements CustomerChatProvider {
-  public constructor(private readonly config: OpenAICompatibleCustomerChatConfig) {}
+export class OpenAIResponsesCustomerChatProvider implements CustomerChatProvider {
+  public constructor(private readonly config: OpenAIResponsesCustomerChatConfig) {}
 
   public async reply(text: string, context: RuntimeContext, agent?: CustomerChatAgent): Promise<string | undefined> {
-    const baseURL = this.config.baseURL ?? "https://api.openai.com/v1";
-    const url = `${baseURL.replace(/\/+$/, "")}/chat/completions`;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-
-    if (this.config.apiKey !== undefined && this.config.apiKey.length > 0) {
-      headers.Authorization = `Bearer ${this.config.apiKey}`;
-    }
-
     try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: this.config.model,
-          messages: buildMessages(text, context, agent ?? { name: this.config.agentName ?? defaultSalesAgentName }),
-          temperature: 0.5
-        }),
-        signal: AbortSignal.timeout(this.config.timeoutMs ?? 10_000)
+      const content = await streamOpenAIResponse({
+        ...this.config,
+        timeoutMs: this.config.timeoutMs ?? 10_000
+      }, {
+        model: this.config.model,
+        input: buildMessages(text, context, agent ?? { name: this.config.agentName ?? defaultSalesAgentName })
       });
-
-      const rawText = await response.text();
-
-      if (!response.ok) {
-        console.error("[CustomerChat] 请求失败:", response.status, rawText.slice(0, 200));
-        return undefined;
-      }
-
-      const json = JSON.parse(rawText) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const content = json.choices?.[0]?.message?.content?.trim();
 
       return content !== undefined && content.length > 0 ? content : undefined;
     } catch (error) {
